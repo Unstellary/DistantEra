@@ -24,10 +24,12 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexFormat;
 #else
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.commands.CommandEncoder;
 import com.mojang.renderpearl.api.device.GpuDevice;
 import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.commands.RenderPassDescriptor;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.pipeline.IndexType;
 import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
@@ -77,6 +79,21 @@ public class RenderPassWrapper implements AutoCloseable
 			/*clearDepth*/ OptionalDouble.empty());
 		#endif
 	}
+	
+	#if MC_VER >= MC_26_3_0
+	/** for passes without a depth texture */
+	public RenderPassWrapper(
+		final Supplier<String> nameGetterFunc,
+		final IDhBlazeTexture[] colorTextures)
+	{
+		RenderPassDescriptor.Builder descriptorBuilder = RenderPassDescriptor.builder(nameGetterFunc);
+		for (IDhBlazeTexture colorTexture : colorTextures)
+		{
+			descriptorBuilder.withColorAttachment(colorTexture.getTextureView());
+		}
+		this.renderPass = COMMAND_ENCODER.createRenderPass(descriptorBuilder.build());
+	}
+	#endif
 	
 	//endregion
 	
@@ -170,6 +187,11 @@ public class RenderPassWrapper implements AutoCloseable
 		#endif
 		
 	}
+	
+	#if MC_VER >= MC_26_3_0
+	/** draws using commands stored on the GPU */
+	public void drawIndexedIndirect(GpuBufferSlice commands, int commandCount) { this.renderPass.drawIndexedIndirect(commands, commandCount); }
+	#endif
 	
 	//endregion
 	
