@@ -51,6 +51,13 @@ Commits du core (dans l'ordre) :
 3. `Prioritize LODs visible through a zoomed camera`
 4. `Cache GPU buffers of dropped zoom LODs for quick re-zooming`
 
+Corrections après relecture indépendante :
+5. `Wait for the render buffer swap before ending a render build`
+6. `Fix zoom buffer cache leak when closing the quad tree`
+7. `Only restart the zoom grace period when the retained cone changes`
+8. `Use a monotonic clock for zoom retention and cache ages`
+9. `Only cache LODs that were refined because of the zoom`
+
 #### Ce qui a changé, et pourquoi
 
 **État du zoom thread-safe** (`CameraZoom`, `ZoomCone`, `CameraZoomUpdater`).
@@ -73,7 +80,9 @@ Résultat : l'arbre ne change d'avis que quelques fois pendant une animation de 
 conservé pendant `zoomQualityRetentionSeconds` secondes (5 par défaut). Les LOD fins restent donc affichés
 et rezoomer dans ce délai est instantané. Le cône conservé sert uniquement à garder le détail, jamais à
 prioriser le chargement. Il disparaît plus tôt si le nouveau zoom le couvre (même direction, au moins le même
-grossissement).
+grossissement). Le délai ne repart que lorsque le cône conservé est remplacé : des petits zooms répétés ailleurs
+ne peuvent pas garder indéfiniment un cône fort. Les durées utilisent une horloge monotone (`System.nanoTime()`),
+insensible aux changements de l'heure système.
 
 **Priorité au cône de zoom.**
 Pendant un zoom, tout le travail est ordonné par **distance apparente** (distance ÷ grossissement, augmentée
@@ -99,8 +108,11 @@ buffers immédiatement : ni lecture SQLite, ni reconstruction de la géométrie,
   supprime toute cette chaîne et n'est pas invasif ici : `LodBufferContainer` est déjà un objet autonome dont
   la libération (`close()`) met elle-même les appels GL en file sur le thread de rendu. Un cache CPU
   (`ColumnRenderSource`) n'économiserait que la lecture SQLite et garderait la construction et l'envoi.
-- *Quelles sections* : uniquement celles plus fines que ce que l'arbre voudrait sans zoom (« boostées »).
-  Les sections abandonnées en marchant normalement ne sont pas mises en cache.
+- *Quelles sections* : uniquement celles qui n'existaient qu'à cause du zoom. Pendant le parcours de l'arbre,
+  quand un nœud n'est découpé qu'à cause du grossissement (sans zoom il serait déjà au bon détail), ses enfants
+  et tous leurs descendants sont marqués `refinedForZoom` ; seules les sections marquées vont dans le cache.
+  Les sections abandonnées en marchant, après une téléportation ou un changement de réglage de qualité
+  (effondrement de l'arbre sur plusieurs niveaux) ne sont pas mises en cache.
 - *Comptabilité mémoire* : taille des données de sommets + index envoyées (calculée avant l'envoi), plafond
   `zoomQualityCacheSizeInMb` (128 Mo par défaut, 0 = désactivé). C'est une estimation : surcoût du pilote et
   petit buffer d'uniformes non comptés.
@@ -109,13 +121,22 @@ buffers immédiatement : ni lecture SQLite, ni reconstruction de la géométrie,
   quand le cache de rendu est vidé (changement de ressources ou de réglages), à la fermeture de l'arbre, et au
   bout de 5 minutes dans tous les cas. Des buffers créés pour un autre moteur de rendu ne sont jamais réutilisés.
 - *Libération* : toute sortie du cache sans réutilisation appelle `LodBufferContainer.close()`, qui fait la
-  suppression GL sur le thread de rendu (jamais d'appel GL depuis le thread du quad tree).
+  suppression GL sur le thread de rendu (jamais d'appel GL depuis le thread du quad tree). À la fermeture de
+  l'arbre, le cache est vidé dans la tâche de nettoyage, sous le verrou de tick et après la fermeture des
+  sections ; un indicateur `closed` empêche tout nouveau tick et toute nouvelle mise en cache (sinon un tick
+  concurrent pouvait remettre des buffers dans le cache après son vidage : fuite de VRAM).
+- *Course corrigée* : le thread de construction attendait la fin de l'envoi GPU mais pas le remplacement de
+  `renderBufferContainer` sur le thread de rendu ; la section pouvait alors passer pour « non occupée » trop tôt
+  et l'ANCIEN container être mis en cache (données périmées) pendant que le nouveau fuyait. La construction
+  attend maintenant la fin du remplacement.
 
-**Raccords entre LOD** : `LodRenderSection.isAdjacentPosSameDetailLevel` utilisait la position du joueur
-(`MC.getPlayerBlockPos()`) et l'état de zoom « en direct », alors que l'arbre choisit les détails depuis la
-position de la caméra (par défaut) et l'instantané de zoom de son dernier tick. En caméra libre, en troisième
-personne ou pendant un zoom, le test des voisines pouvait donc se tromper (raccords visibles). Il utilise
-maintenant la position et l'instantané de zoom du dernier tick de l'arbre.
+**Cohérence du test des voisines (sans effet visible)** : `LodRenderSection.isAdjacentPosSameDetailLevel`
+utilisait la position du joueur (`MC.getPlayerBlockPos()`) et l'état de zoom « en direct », alors que l'arbre
+choisit les détails depuis la position de la caméra (par défaut) et l'instantané de zoom de son dernier tick.
+Il utilise maintenant ceux du dernier tick de l'arbre. **Ce changement ne corrige aucun raccord visible** : la
+relecture a montré que le résultat (`adjacentIsSameDetailLevel`) n'est jamais lu dans
+`ColumnBox.makeAdjVerticalQuad`, il n'influence donc pas la géométrie dans DH 3.4.0. Le code est gardé
+(inoffensif, cohérent si DH se remet à l'utiliser).
 
 #### Limite « détail de section < 12 » : évaluée, conservée
 Le boost de zoom ne s'applique qu'aux nœuds de détail de section < 12
@@ -149,14 +170,15 @@ Clés de traduction ajoutées dans `en_us.json` et `fr_fr.json` (nom + `.@toolti
 - Compilation : `./gradlew neoforge:assemble -PmcVer=1.21.1` → BUILD SUCCESSFUL.
 - Tests unitaires JUnit (core) :
   `./gradlew core:test --tests tests.ZoomStateMachineTest --tests tests.SizeBoundedLruCacheTest --tests tests.QuadTreeTest --tests tests.DhSectionPosTest -PmcVer=1.21.1`
-  → 52 tests, 0 échec :
-  - `ZoomStateMachineTest` (13) : seuils d'entrée/sortie, quantification, hystérésis des pas, absence de
+  → 54 tests, 0 échec (après les corrections de relecture) :
+  - `ZoomStateMachineTest` (15) : seuils d'entrée/sortie, quantification, hystérésis des pas, absence de
     nouvel instantané quand le grossissement oscille, délai de grâce (expiration, dézoom progressif, rezoom au
-    même endroit ou ailleurs, regard vertical), grossissement par cône, ordre de priorité ;
+    même endroit ou ailleurs, regard vertical, pas de prolongation par des zooms plus faibles ailleurs),
+    grossissement par cône, ordre de priorité, marquage des sections affinées à cause du zoom ;
   - `SizeBoundedLruCacheTest` (7) : éviction LRU par taille, transfert de propriété, valeur trop grosse ou cache
     désactivé, réduction du plafond, remplacement, invalidation, expiration ;
   - `QuadTreeTest` et `DhSectionPosTest` (existants) : toujours verts.
-- **En jeu** (2026-12-07, branche locale d'intégration brouillard + zoom, serveur dédié de dev + client connecté,
+- **En jeu** (avant les corrections de relecture ; 2026-12-07, branche locale d'intégration brouillard + zoom, serveur dédié de dev + client connecté,
   seed 8675309, caméra en (16.5, 150, 80.5) regard sud) : le zoom ×2 est simulé sans entrée clavier en mettant la
   vitesse de déplacement du joueur à 0 par RCON (`attribute Dev minecraft:generic.movement_speed base set 0`),
   ce qui divise le FOV par ~2 comme un mod de zoom.
@@ -190,12 +212,15 @@ Clés de traduction ajoutées dans `en_us.json` et `fr_fr.json` (nom + `.@toolti
    d'abord le centre du zoom, sans dépasser les limites de débit du serveur ni provoquer d'erreurs réseau.
 10. **Caméra libre / troisième personne** avec `useCameraPositionForQualityDropOff` activé : pas de raccords
    entre LOD de détails différents.
+11. **Téléportation** dans la distance de rendu et **changement de qualité horizontale** sans zoom : le cache
+   doit rester vide (aucun gain de VRAM inattendu).
+12. **Changer de dimension / quitter le monde** juste après un zoom : pas de fuite de VRAM (le cache est vidé à
+   la fermeture de l'arbre).
 
 #### Risques connus
 - Les buffers en cache occupent de la VRAM en plus (au maximum le plafond configuré).
-- Une section reprise du cache garde la géométrie de bord calculée à l'époque (voisines de même détail ou non) ;
-  si le détail des voisines a changé entre-temps, un léger raccord est possible jusqu'au prochain rechargement
-  (même comportement que DH pour les sections qui ne se rechargent pas). L'expiration à 5 minutes limite ce cas.
+- Une section reprise du cache garde la géométrie construite à l'époque. Les modifications de données (de la
+  section ou de ses voisines) l'invalident ; pour le reste (non suivi), l'expiration à 5 minutes sert de filet.
 - Les tâches déjà dans la file FIFO du chargeur avant le début du zoom restent devant les sections du cône ;
   la priorité ne s'applique qu'aux nouvelles soumissions.
 - La priorité dans `WorldGenerationQueue` utilise le zoom du joueur local (solo / hôte LAN uniquement).
