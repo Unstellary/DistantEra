@@ -20,6 +20,7 @@ package com.seibel.distanthorizons.common.wrappers.chunk;
 
 import com.seibel.distanthorizons.api.DhApi;
 import com.seibel.distanthorizons.common.wrappers.block.BiomeWrapper;
+import com.seibel.distanthorizons.common.wrappers.block.BlockAppearance;
 import com.seibel.distanthorizons.common.wrappers.block.BlockStateWrapper;
 import com.seibel.distanthorizons.common.wrappers.misc.MutableBlockPosWrapper;
 import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
@@ -64,6 +65,10 @@ import java.util.concurrent.ConcurrentHashMap;
 
 #if MC_VER >= MC_1_17_1
 import net.minecraft.core.QuartPos;
+#endif
+
+#if MC_VER == MC_1_21_1
+import net.minecraft.world.level.block.entity.BlockEntity;
 #endif
 
 #if MC_VER == MC_1_16_5
@@ -146,6 +151,14 @@ public class ChunkWrapper implements IChunkWrapper
 	private final BiomeGenBase[] biomeList;
 	#endif
 	
+	#if MC_VER == MC_1_21_1
+	/**
+	 * DistantEra: block entities of facade blocks (copycats...) read from the chunk file,
+	 * chunks DH reads from disk don't load their block entities. Null if there are none.
+	 */
+	private volatile Map<BlockPos, BlockEntity> appearanceBlockEntities = null;
+	#endif
+	
 	
 	
 	//=============//
@@ -183,6 +196,11 @@ public class ChunkWrapper implements IChunkWrapper
 		this.chunkCache = new ChunkCache(chunk.getWorld(), new BlockPos(minX, 0, minZ), new BlockPos(minX + 15, 255, minZ + 15), 0);
 		#endif
 	}
+	
+	#if MC_VER == MC_1_21_1
+	/** DistantEra: see {@link BlockAppearance}, null if there are none */
+	public void setAppearanceBlockEntities(Map<BlockPos, BlockEntity> blockEntities) { this.appearanceBlockEntities = blockEntities; }
+	#endif
 	
 	#if MC_VER <= MC_1_12_2
 	/** used for copying */
@@ -598,6 +616,9 @@ public class ChunkWrapper implements IChunkWrapper
 			#else
 			BlockState blockState = this.chunk.getBlockState(blockPos);
 			#endif
+			#if MC_VER == MC_1_21_1
+			blockState = BlockAppearance.resolve(blockState, this.chunk, blockPos, this.appearanceBlockEntities);
+			#endif
 			return BlockStateWrapper.fromBlockState(blockState, this.wrappedLevel);
 		}
 		catch (Exception e)
@@ -653,6 +674,9 @@ public class ChunkWrapper implements IChunkWrapper
 			blockState = blockState.getActualState(chunkCache, pos);
 			#else
 			BlockState blockState = this.chunk.getBlockState(pos);
+			#endif
+			#if MC_VER == MC_1_21_1
+			blockState = BlockAppearance.resolve(blockState, this.chunk, pos, this.appearanceBlockEntities);
 			#endif
 			return BlockStateWrapper.fromBlockState(blockState, this.wrappedLevel);
 		}
