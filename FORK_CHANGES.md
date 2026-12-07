@@ -75,12 +75,19 @@ Aucun changement du format de la base de données.
 Outils de dev : propriété Gradle `-PdevClientArgs="..."` pour passer des arguments au client de dev
 (ex. `--quickPlaySingleplayer <monde>`), sans effet sur le jar publié.
 
-**Tests réalisés** (2026-12-07) : build NeoForge 1.21.1 OK ; client de dev solo, seed 8675309, caméra en
-(16.5, 200, 80.5) regard sud, LOD effacés : à 0 s le pourtour non chargé est masqué par un brouillard uni,
-à 20 s les LOD arrivent et le brouillard s'y dissipe en fondu, à 60 s plus aucun brouillard résiduel ;
-aucune erreur dans les logs.
-**Restant à tester** : comparaison avec l'option désactivée, avec un shaderpack Iris, sur serveur,
-avec contraptions Create / véhicules Aeronautics, et mesure du coût de la passe.
+**Tests réalisés** (2026-12-07, client de dev NeoForge 1.21.1, seed 8675309, caméra en (16.5, 200, 80.5)
+regard sud, LOD effacés avant chaque essai, captures à 0 / 15-20 / 30 / 60 s) :
+- *Option désactivée* : bords des zones LOD coupés net, falaises verticales en bordure, ciel visible sous l'horizon.
+- *Option activée* : les zones non chargées sont masquées par un brouillard uni de la couleur de l'horizon,
+  qui se dissipe en fondu à l'arrivée des LOD ; plus aucun brouillard à 60 s ; aucune erreur dans les logs.
+- Défauts trouvés pendant ces essais et corrigés : voile sur le ciel (rayons montants qui « touchaient » des hauteurs
+  extrapolées), nuages de DH embrumés (objets génériques au-dessus du sol), « mur » à moitié embrumé au bord d'une
+  zone en cours d'arrivée (courbe couverture → brouillard en smoothstep(0.35, 1)).
+- *Serveur dédié* (client connecté au serveur de dev, LOD envoyés par le serveur) : même comportement, aucune erreur
+  côté client ni serveur.
+
+**Restant à tester** : shaderpack Iris (installation des jars Iris/Sodium dans l'environnement de test en attente
+d'autorisation), contraptions Create / véhicules Aeronautics, coût GPU de la passe.
 
 ## Benchmarks
 
