@@ -126,6 +126,10 @@ public class NeoforgeMain extends AbstractModInitializer
 	{
 		SingletonInjector.INSTANCE.bind(IModChecker.class, ModChecker.INSTANCE);
 		SingletonInjector.INSTANCE.bind(IPluginPacketSender.class, new NeoforgePluginPacketSender());
+		#if MC_VER == MC_1_21_1
+		// DistantEra: LODs of copycats and other facade blocks use the block they copy
+		com.seibel.distanthorizons.common.wrappers.block.BlockAppearance.setResolver(new NeoforgeBlockAppearanceResolver());
+		#endif
 	}
 	@Override
 	protected void createInitialClientBindings()

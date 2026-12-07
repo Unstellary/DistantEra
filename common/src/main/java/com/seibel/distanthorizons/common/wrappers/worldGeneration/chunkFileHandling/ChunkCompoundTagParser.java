@@ -91,6 +91,17 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
 
 import net.minecraft.world.level.material.Fluid;
 
+#if MC_VER == MC_1_21_1
+import com.seibel.distanthorizons.common.wrappers.block.BlockAppearance;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.HashMap;
+import java.util.Map;
+#endif
+
 
 public class ChunkCompoundTagParser
 {
@@ -232,6 +243,10 @@ public class ChunkCompoundTagParser
 		// chunk wrapper so we can pass along extra data more easily
 		ChunkWrapper chunkWrapper = new ChunkWrapper(chunk, dhServerLevel.getServerLevelWrapper());
 		chunkWrapper.createDhHeightMaps();
+		#if MC_VER == MC_1_21_1
+		// DistantEra: facade blocks (copycats...) need their block entity to know what they look like
+		chunkWrapper.setAppearanceBlockEntities(readAppearanceBlockEntities(chunk, tagLevel, mcWorldGenLevel.registryAccess()));
+		#endif
 		
 		
 		
@@ -276,6 +291,52 @@ public class ChunkCompoundTagParser
 			return null;
 		}
 	}
+	
+	
+	
+	#if MC_VER == MC_1_21_1
+	/**
+	 * DistantEra: only loads the block entities of blocks whose appearance can change
+	 * (see {@link BlockAppearance}), the others aren't needed for LODs.
+	 *
+	 * @return null if there are none
+	 */
+	@Nullable
+	private static Map<BlockPos, BlockEntity> readAppearanceBlockEntities(LevelChunk chunk, CompoundTag tagLevel, HolderLookup.Provider registries)
+	{
+		ListTag blockEntityTags = tagLevel.getList("block_entities", Tag.TAG_COMPOUND);
+		Map<BlockPos, BlockEntity> blockEntities = null;
+		for (int i = 0; i < blockEntityTags.size(); i++)
+		{
+			CompoundTag blockEntityTag = blockEntityTags.getCompound(i);
+			BlockPos pos = BlockEntity.getPosFromTag(blockEntityTag);
+			BlockState state = chunk.getBlockState(pos);
+			if (!BlockAppearance.canChangeAppearance(state))
+			{
+				continue;
+			}
+			
+			try
+			{
+				// returns null and logs the problem itself if the tag can't be read
+				BlockEntity blockEntity = BlockEntity.loadStatic(pos, state, blockEntityTag, registries);
+				if (blockEntity != null)
+				{
+					if (blockEntities == null)
+					{
+						blockEntities = new HashMap<>();
+					}
+					blockEntities.put(pos, blockEntity);
+				}
+			}
+			catch (Exception e)
+			{
+				RATE_LIMITED_LOGGER.warn("Unable to read the block entity at [" + pos + "] for its appearance, its own texture will be used for LODs. Error: [" + e.getMessage() + "].");
+			}
+		}
+		return blockEntities;
+	}
+	#endif
 	
 	
 	
