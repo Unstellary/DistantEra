@@ -38,6 +38,50 @@ Récupérer une mise à jour de l'upstream :
 - `.gitmodules` : le sous-module `coreSubProjects` pointe vers `DistantEra-core` (GitHub).
 - `gradle.properties` : version Minecraft par défaut `mcVer=1.21.1`.
 
+### Objectif 1 : brouillard sur les zones sans LOD (branche `feat/missing-lod-fog`)
+
+**But** : masquer les trous (ciel ou vide visible sous l'horizon, bords dentelés) là où les LOD ne sont pas
+encore générés ou chargés, et faire disparaître le brouillard en fondu quand ils arrivent.
+
+**Choix : carte de couverture basse résolution** plutôt que des « jupes » de géométrie :
+coût constant (une passe plein écran + une texture de 256×256), indépendant du nombre de trous,
+pas de géométrie à reconstruire à chaque changement de l'arbre, bords doux gratuits (filtrage bilinéaire).
+
+Fonctionnement :
+1. `SectionCoverageInfo` (core) : à la construction des données de rendu d'une section, on résume ses
+   64×64 colonnes en 8×8 cellules : fraction de colonnes générées + hauteur max de la surface.
+2. `MissingLodCoverageMap` (core, sans OpenGL) : à chaque frame, rasterise les sections actives dans une
+   carte 256×256 autour de la caméra (adressage torique, `GL_REPEAT`), avec flou réglable, extrapolation
+   des hauteurs dans les trous et fondu temporel (apparition du brouillard 4× plus rapide que sa disparition).
+   Taille d'un texel : puissance de 2 ≥ 16 blocs, choisie pour couvrir la distance de rendu LOD.
+3. `GlDhMissingLodFogRenderer` (common, OpenGL) : passe plein écran après le « far fade » et avant l'AA.
+   - pixel LOD : brouillard = 1 − couverture à sa position ;
+   - pixel vide : marche de rayon (32 pas + 5 raffinements) sur la carte de hauteurs ; si le rayon passe sous
+     le terrain estimé dans une zone non couverte → brouillard.
+   - Comme l'image DH est copiée dans Minecraft avant les chunks vanilla, ceux-ci recouvrent le brouillard quand
+     ils sont chargés, et le fondu vanilla existant mélange naturellement la jonction vers la couleur du brouillard.
+4. Couleur : celle du brouillard DH (fog vanilla : biome, dimension, météo), mélangée à la couleur du ciel
+   pour les rayons qui montent.
+5. Désactivé automatiquement avec un shaderpack Iris (Iris court-circuite les passes post-traitement de DH),
+   pendant la passe d'ombre, sous l'eau / cécité, et si aucune zone n'est manquante (aucun coût GPU).
+6. Le moteur de rendu doit implémenter `IDhMissingLodFogRendererProvider` : seul OpenGL le fait pour l'instant
+   (Blaze3D/Vulkan plus tard, la logique core est réutilisable telle quelle).
+
+Options (`Graphiques > Brouillard > Brouillard des zones sans LOD`, FR + EN) :
+`enableMissingLodFog` (oui), `intensity` (1.0), `fadeInSeconds` (1.5 s), `transitionWidth` (128 blocs).
+
+Aucun changement du format de la base de données.
+
+Outils de dev : propriété Gradle `-PdevClientArgs="..."` pour passer des arguments au client de dev
+(ex. `--quickPlaySingleplayer <monde>`), sans effet sur le jar publié.
+
+**Tests réalisés** (2026-12-07) : build NeoForge 1.21.1 OK ; client de dev solo, seed 8675309, caméra en
+(16.5, 200, 80.5) regard sud, LOD effacés : à 0 s le pourtour non chargé est masqué par un brouillard uni,
+à 20 s les LOD arrivent et le brouillard s'y dissipe en fondu, à 60 s plus aucun brouillard résiduel ;
+aucune erreur dans les logs.
+**Restant à tester** : comparaison avec l'option désactivée, avec un shaderpack Iris, sur serveur,
+avec contraptions Create / véhicules Aeronautics, et mesure du coût de la passe.
+
 ## Benchmarks
 
 _(À venir : protocole de mesure de référence, puis mesures avant/après pour chaque optimisation.)_

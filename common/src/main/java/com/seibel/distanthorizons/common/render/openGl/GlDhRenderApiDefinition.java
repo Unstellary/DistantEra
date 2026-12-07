@@ -17,6 +17,9 @@ import com.seibel.distanthorizons.common.render.openGl.postProcessing.fog.GlDhFo
 import com.seibel.distanthorizons.common.render.openGl.postProcessing.ssao.GlDhSSAORenderer;
 import com.seibel.distanthorizons.common.render.openGl.terrain.GlBlockTextureAtlas;
 import com.seibel.distanthorizons.common.render.openGl.test.GlTestTriangleRenderer;
+import com.seibel.distanthorizons.common.render.openGl.postProcessing.missingLodFog.GlDhMissingLodFogRenderer;
+import com.seibel.distanthorizons.core.render.missingLodFog.IDhMissingLodFogRenderer;
+import com.seibel.distanthorizons.core.render.missingLodFog.IDhMissingLodFogRendererProvider;
 import com.seibel.distanthorizons.core.dependencyInjection.ModAccessorInjector;
 import com.seibel.distanthorizons.core.wrapperInterfaces.modAccessor.IIrisAccessor;
 import com.seibel.distanthorizons.api.interfaces.render.renderDef.AbstractDhApiRenderDefinition;
@@ -24,7 +27,7 @@ import com.seibel.distanthorizons.api.interfaces.render.renderDef.objects.IDhApi
 import com.seibel.distanthorizons.api.interfaces.render.renderDef.objects.IDhApiTerrainContainerUniformBufferWrapper;
 import com.seibel.distanthorizons.coreapi.interfaces.dependencyInjection.IOverrideInjector;
 
-public class GlDhRenderApiDefinition extends AbstractDhApiRenderDefinition
+public class GlDhRenderApiDefinition extends AbstractDhApiRenderDefinition implements IDhMissingLodFogRendererProvider
 {
 	private static final IIrisAccessor IRIS_ACCESSOR = ModAccessorInjector.INSTANCE.get(IIrisAccessor.class); 
 	
@@ -97,6 +100,8 @@ public class GlDhRenderApiDefinition extends AbstractDhApiRenderDefinition
 	@Override public IDhApiTestTriangleRenderer getTestTriangleRenderer() { return GlTestTriangleRenderer.INSTANCE; }
 	@Override public IDhApiGenericRenderer getGenericRenderer() { return GlGenericObjectRenderer.INSTANCE; }
 	@Override public IDhApiBlockTextureAtlas getTextureAtlasWrapper() { return GlBlockTextureAtlas.INSTANCE; }
+	/** DistantEra */
+	@Override public IDhMissingLodFogRenderer getMissingLodFogRenderer() { return GlDhMissingLodFogRenderer.INSTANCE; }
 	
 	//endregion
 	

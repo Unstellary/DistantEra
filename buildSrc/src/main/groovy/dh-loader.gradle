@@ -675,6 +675,11 @@ if (isNotCommonProject) {
                     // "--renderDebugLabels" is a Mojang command to show render names in RenderDoc
                     "--renderDebugLabels"
                 )
+                // DistantEra: extra dev client arguments, IE: -PdevClientArgs="--quickPlaySingleplayer bench"
+                if (rootProject.hasProperty("devClientArgs"))
+                {
+                    runTask.args(rootProject.property("devClientArgs").toString().trim().split("\\s+"))
+                }
 
                 // enabling tracy causes constant memory growth so it isn't always desired
                 if (rootProject.minecraftEnableTracy == "true") 
