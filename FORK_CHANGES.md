@@ -187,6 +187,19 @@ Clés de traduction ajoutées dans `en_us.json` et `fr_fr.json` (nom + `.@toolti
   - dézoom 10 s (au-delà du délai de grâce de 5 s) puis rezoom : la haute qualité réapparaît en 1 s → cache confirmé ;
   - aucune erreur dans les logs client et serveur.
   Pas encore testé en jeu : longue-vue / mod de zoom réel, zoom en solo, plafond mémoire du cache, raccords.
+- **En jeu, après les corrections de relecture** (2026-12-07, même protocole, base LOD du serveur identique pour
+  chaque essai : instantané restauré avant l'essai, cache client effacé) :
+  - *Gain de la priorité au cône* : **non démontré**. Terrain déjà généré : tout le cône est en haute qualité en
+    moins de 3 s avec ou sans priorité (écart moyen à l'image finale < 2/255 dès 3 s dans les deux cas). Terrain
+    à générer : la vitesse de génération du serveur varie trop d'une session à l'autre (états de départ
+    différents avant même le zoom) pour mesurer un effet. Aucun effet négatif observé.
+  - *Cache, plafond 16 Mo vs cache désactivé* : 4 cycles dézoom 10 s → rezoom ; haute qualité dès 0,5 s dans les
+    deux cas (écart 1,5 avec cache contre 2,2 sans, sur 255) : sur cette machine la relecture depuis la base
+    locale est déjà très rapide, le gain du cache est minime. Aucune erreur ni artefact avec le plafond à 16 Mo.
+    VRAM non mesurée.
+  - *Zoom en solo* : non testé — l'attribut de vitesse écrit dans la sauvegarde n'est pas appliqué au
+    chargement, et le zoom en solo demande une entrée en jeu.
+  - Aucune erreur client ni serveur sur l'ensemble des essais.
 
 #### À tester en jeu
 1. **Longue-vue** (solo, monde déjà généré, distance de rendu ≥ 256 chunks) : viser une montagne lointaine ;
