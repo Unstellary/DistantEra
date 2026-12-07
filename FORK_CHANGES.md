@@ -86,8 +86,14 @@ regard sud, LOD effacés avant chaque essai, captures à 0 / 15-20 / 30 / 60 s) 
 - *Serveur dédié* (client connecté au serveur de dev, LOD envoyés par le serveur) : même comportement, aucune erreur
   côté client ni serveur.
 
-**Restant à tester** : shaderpack Iris (installation des jars Iris/Sodium dans l'environnement de test en attente
-d'autorisation), contraptions Create / véhicules Aeronautics, coût GPU de la passe.
+- *Shaderpack Iris* (Iris 1.8.14-beta.1 + Sodium 0.8.13, Complementary Reimagined r5.10.1) : aucun crash ni erreur,
+  la passe se désactive d'elle-même, aucun artefact ; le brouillard visible est celui du shaderpack.
+- *Create 6.0.10 + Create Aeronautics 1.3.3 + Sable 2.0.6* (serveur + client) : chargement sans erreur ; contraption
+  Create (piston mécanique + croix de voiles, construite par commandes) assemblée et déplacée plusieurs fois devant
+  la caméra : rendu correct par-dessus les LOD, aucun artefact, aucune erreur.
+
+**Restant à tester** : véhicule Aeronautics en mouvement (son assemblage demande une interaction en jeu),
+coût GPU de la passe (sera mesuré avec le protocole de l'objectif 3).
 
 ## Benchmarks
 
