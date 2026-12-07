@@ -26,7 +26,6 @@ import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.client.event.CalculatePlayerTurnEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.InputEvent;
@@ -34,6 +33,8 @@ import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.ViewportEvent;
 import net.neoforged.neoforge.client.settings.KeyConflictContext;
 import org.lwjgl.glfw.GLFW;
+
+import java.util.Locale;
 
 /**
  * DistantEra: built-in zoom key (C by default). <br><br>
@@ -43,8 +44,8 @@ import org.lwjgl.glfw.GLFW;
  * projection like it would for a spyglass or a zoom mod and raises the LOD quality
  * in the zoomed direction. <br><br>
  *
- * Only uses NeoForge events (no mixin). Turned off automatically when another
- * zoom mod is installed so the two don't fight over the same key and FOV.
+ * Only uses NeoForge events (no mixin). If another mod's zoom key (Ok Zoomer, Zoomify...)
+ * is bound to the same key, this one steps aside so both don't zoom at once.
  */
 public class NeoforgeNativeZoom
 {
@@ -59,8 +60,8 @@ public class NeoforgeNativeZoom
 		GLFW.GLFW_KEY_C,
 		"key.categories.distanthorizons");
 
-	/** mod ids of zoom mods that would conflict with this key */
-	private static final String[] OTHER_ZOOM_MOD_IDS = { "zoomify", "ok_zoomer", "logical_zoom", "wi_zoom", "zoomed" };
+	/** how often the other zoom keys are checked for a conflict */
+	private static final long CONFLICT_CHECK_INTERVAL_NANOS = 1_000_000_000L;
 
 	private static final double MIN_MAGNIFICATION = 1.1;
 	private static final double MAX_MAGNIFICATION = 50.0;
@@ -70,7 +71,10 @@ public class NeoforgeNativeZoom
 	private static final double SMOOTHING_PER_SECOND = 14.0;
 
 
-	private Boolean otherZoomModInstalled = null;
+	private boolean conflictingZoomKey = false;
+	private long lastConflictCheckNanos = 0;
+	/** the name of the last conflicting key that was logged, so it's only logged once */
+	private String loggedConflict = null;
 
 	private boolean zooming = false;
 	private double targetMagnification = 1.0;
@@ -198,20 +202,43 @@ public class NeoforgeNativeZoom
 			return false;
 		}
 
-		if (this.otherZoomModInstalled == null)
+		long now = System.nanoTime();
+		if (now - this.lastConflictCheckNanos > CONFLICT_CHECK_INTERVAL_NANOS)
 		{
-			this.otherZoomModInstalled = false;
-			for (String modId : OTHER_ZOOM_MOD_IDS)
+			this.lastConflictCheckNanos = now;
+			this.conflictingZoomKey = this.isAnotherZoomKeyOnTheSameKey();
+		}
+		return !this.conflictingZoomKey;
+	}
+
+	/**
+	 * Another zoom mod being installed isn't a problem by itself,
+	 * only its zoom key being bound to the same key is.
+	 */
+	private boolean isAnotherZoomKeyOnTheSameKey()
+	{
+		if (ZOOM_KEY.isUnbound())
+		{
+			return false;
+		}
+
+		for (KeyMapping keyMapping : Minecraft.getInstance().options.keyMappings)
+		{
+			if (keyMapping != ZOOM_KEY
+				&& !keyMapping.isUnbound()
+				&& keyMapping.getName().toLowerCase(Locale.ROOT).contains("zoom")
+				&& keyMapping.same(ZOOM_KEY))
 			{
-				if (ModList.get().isLoaded(modId))
+				if (!keyMapping.getName().equals(this.loggedConflict))
 				{
-					LOGGER.info("Zoom mod [" + modId + "] detected, DistantEra's zoom key is disabled to avoid conflicts. DH still raises the LOD quality when that mod zooms.");
-					this.otherZoomModInstalled = true;
-					break;
+					this.loggedConflict = keyMapping.getName();
+					LOGGER.info("The zoom key [" + keyMapping.getName() + "] uses the same key as DistantEra's zoom, DistantEra's zoom is paused until one of them is rebound. DH still raises the LOD quality when the other mod zooms.");
 				}
+				return true;
 			}
 		}
-		return !this.otherZoomModInstalled;
+		this.loggedConflict = null;
+		return false;
 	}
 
 	private static double clampMagnification(double magnification) { return Math.max(MIN_MAGNIFICATION, Math.min(MAX_MAGNIFICATION, magnification)); }
