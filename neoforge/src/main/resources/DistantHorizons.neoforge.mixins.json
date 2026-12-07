@@ -17,6 +17,7 @@
         "client.MixinDebugScreenOverlay",
         "client.MixinFogRenderer",
         "client.MixinGameRenderer",
+        "client.MixinGameRendererMissingLodFog",
         "client.MixinImmersivePortalsRenderStates",
         "client.MixinIrisFrameBuffer",
         "client.MixinLevelRenderer",
