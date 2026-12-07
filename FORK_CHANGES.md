@@ -38,6 +38,35 @@ Récupérer une mise à jour de l'upstream :
 - `.gitmodules` : le sous-module `coreSubProjects` pointe vers `DistantEra-core` (GitHub).
 - `gradle.properties` : version Minecraft par défaut `mcVer=1.21.1`.
 
+### Touche de zoom native (branche `feat/native-zoom`)
+
+**But** : pouvoir zoomer sans mod de zoom ni longue-vue, et profiter ainsi des LOD de haute qualité au zoom
+(objectif 2), qui se déclenchent dès que le FOV effectif devient nettement plus petit que le FOV réglé.
+
+- **Maintenir C** (modifiable dans *Options > Commandes*, catégorie « Distant Horizons ») : zoom ×4 par défaut.
+- **Molette** pendant le zoom : grossissement de ×1,1 à ×50 (×1,25 par cran), sans changer l'emplacement
+  sélectionné de la barre ; chaque nouvel appui repart du grossissement réglé.
+- **Zoom progressif** : interpolation dans l'espace logarithmique (entrée et sortie symétriques).
+- **Sensibilité de la souris** adaptée : Minecraft tourne de 8·(s·0,6+0,2)³, on divise ce terme par le
+  grossissement pour que la vue bouge à la même vitesse apparente.
+- Zoom angulaire exact : tan(FOV'/2) = tan(FOV/2) / grossissement ; la main reste à son FOV propre.
+- **Aucun mixin** : uniquement des événements NeoForge (`RegisterKeyMappingsEvent`, `ClientTickEvent.Post`,
+  `ViewportEvent.ComputeFov`, `InputEvent.MouseScrollingEvent`, `CalculatePlayerTurnEvent`).
+- **Pas de conflit** : désactivée automatiquement si Zoomify, OK Zoomer, Logical Zoom, WI Zoom ou Zoomed est
+  installé (message dans le log) ; DH continue alors d'augmenter la qualité quand ce mod zoome.
+- Code : `neoforge/.../NeoforgeNativeZoom.java` ; options `Config.Client.Advanced.NativeZoom`.
+
+Options (*Avancé > Zoom*, FR + EN) : `enableNativeZoom` (oui), `zoomMagnification` (4,0 ; 1,5-50),
+`scrollToAdjustZoom` (oui), `smoothZoom` (oui), `scaleMouseSensitivity` (oui).
+
+Note : C est aussi, par défaut, la touche vanilla « Sauvegarder la barre d'outils » (mode créatif, C + chiffre) ;
+Minecraft signale le doublon dans les Commandes, à réassigner si besoin.
+
+**Tests réalisés** (2026-12-07) : build NeoForge 1.21.1 OK ; démarrage en solo du build d'intégration
+(brouillard + LOD HD au zoom + touche de zoom) : aucune erreur, aucun mod de zoom détecté.
+**Restant à tester en jeu** (demande d'appuyer sur la touche) : zoom C, molette, sensibilité, transition,
+déclenchement des LOD HD, détection d'un mod de zoom installé.
+
 ## Benchmarks
 
 _(À venir : protocole de mesure de référence, puis mesures avant/après pour chaque optimisation.)_
