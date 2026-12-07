@@ -19,7 +19,6 @@
 
 package com.seibel.distanthorizons.common.render.openGl.postProcessing.missingLodFog;
 
-import com.seibel.distanthorizons.common.render.openGl.GlDhMetaRenderer;
 import com.seibel.distanthorizons.common.render.openGl.glObject.shader.GlShaderProgram;
 import com.seibel.distanthorizons.common.render.openGl.postProcessing.GlScreenQuad;
 import com.seibel.distanthorizons.common.render.openGl.util.GlAbstractShaderRenderer;
@@ -33,7 +32,8 @@ import org.lwjgl.opengl.GL30;
 import static com.seibel.distanthorizons.lwjgl.LWJGLServiceProvider.LWJGL;
 
 /**
- * DistantEra: alpha blends the missing LOD fog texture onto DH's framebuffer.
+ * DistantEra: alpha blends the missing LOD fog texture onto the target framebuffer
+ * (DH's framebuffer, or Minecraft's with a shader pack).
  * Unlike DH's regular fog this is applied to every pixel,
  * including the ones DH didn't draw (the holes).
  */
@@ -44,6 +44,7 @@ public class GlDhMissingLodFogApplyShader extends GlAbstractShaderRenderer
 
 	public int fogTexture = -1;
 	public int readFramebuffer = -1;
+	public int targetFramebuffer = -1;
 
 	private int uFadeColorTextureUniform = -1;
 
@@ -81,7 +82,7 @@ public class GlDhMissingLodFogApplyShader extends GlAbstractShaderRenderer
 		GLMC.disableDepthTest();
 
 		GLMC.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, this.readFramebuffer);
-		GLMC.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, GlDhMetaRenderer.INSTANCE.getActiveFramebufferId());
+		GLMC.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, this.targetFramebuffer);
 
 		GlScreenQuad.INSTANCE.render();
 

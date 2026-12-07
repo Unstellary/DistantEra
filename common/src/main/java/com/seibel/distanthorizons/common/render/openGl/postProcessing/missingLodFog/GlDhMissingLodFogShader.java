@@ -19,9 +19,6 @@
 
 package com.seibel.distanthorizons.common.render.openGl.postProcessing.missingLodFog;
 
-import com.seibel.distanthorizons.api.enums.config.EDhApiDepthDirection;
-import com.seibel.distanthorizons.api.enums.config.EDhApiDepthRange;
-import com.seibel.distanthorizons.common.render.openGl.GlDhMetaRenderer;
 import com.seibel.distanthorizons.common.render.openGl.glObject.shader.GlShaderProgram;
 import com.seibel.distanthorizons.common.render.openGl.postProcessing.GlScreenQuad;
 import com.seibel.distanthorizons.common.render.openGl.util.GlAbstractShaderRenderer;
@@ -29,8 +26,8 @@ import com.seibel.distanthorizons.common.wrappers.minecraft.MinecraftGLWrapper;
 import com.seibel.distanthorizons.core.config.Config;
 import com.seibel.distanthorizons.core.render.RenderParam;
 import com.seibel.distanthorizons.core.render.missingLodFog.MissingLodCoverageMap;
+import com.seibel.distanthorizons.core.render.missingLodFog.MissingLodFogFrame;
 import com.seibel.distanthorizons.core.util.LodUtil;
-import com.seibel.distanthorizons.core.util.math.DhMat4f;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL30;
 
@@ -40,24 +37,29 @@ import static com.seibel.distanthorizons.lwjgl.LWJGLServiceProvider.LWJGL;
 
 /**
  * DistantEra: draws the missing LOD fog into its own texture,
- * {@link GlDhMissingLodFogApplyShader} then blends it onto DH's framebuffer.
+ * {@link GlDhMissingLodFogApplyShader} then blends it onto the target framebuffer. <br><br>
+ *
+ * Everything comes from the {@link MissingLodFogFrame} given to {@link #prepare},
+ * the {@link RenderParam} passed to {@link #render} isn't used (it's null in shader pack mode).
  */
 public class GlDhMissingLodFogShader extends GlAbstractShaderRenderer
 {
 	public static final GlDhMissingLodFogShader INSTANCE = new GlDhMissingLodFogShader();
 	private static final MinecraftGLWrapper GLMC = MinecraftGLWrapper.INSTANCE;
 
-	public int frameBuffer = -1;
-	public int coverageTexture = -1;
+	private int frameBuffer = -1;
+	private int coverageTexture = -1;
+	private int dhDepthTexture = -1;
+	private boolean shaderPackMode = false;
+	private int sceneDepthTexture = -1;
+	private int sceneColorTexture = -1;
 
-	private final DhMat4f inverseMvmProjMatrix = new DhMat4f();
+	private MissingLodFogFrame frame;
 	private MissingLodCoverageMap coverageMap;
-	private Color fogColor;
-	private Color skyColor;
-	private float intensity;
 
 	private int uDhDepthTexture;
 	private int uCoverageTexture;
+	private int uMvmProj;
 	private int uInvMvmProj;
 	private int uIsReverseZDepth;
 	private int uDepthIsZeroToPositiveOne;
@@ -70,6 +72,9 @@ public class GlDhMissingLodFogShader extends GlAbstractShaderRenderer
 	private int uFogColor;
 	private int uSkyColor;
 	private int uIntensity;
+	private int uShaderPackMode;
+	private int uSceneDepthTexture;
+	private int uSceneColorTexture;
 
 
 
@@ -86,6 +91,7 @@ public class GlDhMissingLodFogShader extends GlAbstractShaderRenderer
 
 		this.uDhDepthTexture = this.shader.tryGetUniformLocation("uDhDepthTexture");
 		this.uCoverageTexture = this.shader.tryGetUniformLocation("uCoverageTexture");
+		this.uMvmProj = this.shader.tryGetUniformLocation("uMvmProj");
 		this.uInvMvmProj = this.shader.tryGetUniformLocation("uInvMvmProj");
 		this.uIsReverseZDepth = this.shader.tryGetUniformLocation("uIsReverseZDepth");
 		this.uDepthIsZeroToPositiveOne = this.shader.tryGetUniformLocation("uDepthIsZeroToPositiveOne");
@@ -98,45 +104,63 @@ public class GlDhMissingLodFogShader extends GlAbstractShaderRenderer
 		this.uFogColor = this.shader.tryGetUniformLocation("uFogColor");
 		this.uSkyColor = this.shader.tryGetUniformLocation("uSkyColor");
 		this.uIntensity = this.shader.tryGetUniformLocation("uIntensity");
+		this.uShaderPackMode = this.shader.tryGetUniformLocation("uShaderPackMode");
+		this.uSceneDepthTexture = this.shader.tryGetUniformLocation("uSceneDepthTexture");
+		this.uSceneColorTexture = this.shader.tryGetUniformLocation("uSceneColorTexture");
 	}
 
-	public void prepare(RenderParam renderParams, MissingLodCoverageMap coverageMap, Color fogColor, Color skyColor, float intensity)
+	/**
+	 * @param sceneDepthTexture only used in shader pack mode
+	 * @param sceneColorTexture only used in shader pack mode
+	 */
+	public void prepare(
+			MissingLodFogFrame frame, MissingLodCoverageMap coverageMap,
+			int frameBuffer, int coverageTexture, int dhDepthTexture,
+			boolean shaderPackMode, int sceneDepthTexture, int sceneColorTexture)
 	{
-		this.inverseMvmProjMatrix.set(renderParams.dhMvmProjMatrix);
-		this.inverseMvmProjMatrix.invert();
+		this.frame = frame;
 		this.coverageMap = coverageMap;
-		this.fogColor = fogColor;
-		this.skyColor = skyColor;
-		this.intensity = intensity;
+		this.frameBuffer = frameBuffer;
+		this.coverageTexture = coverageTexture;
+		this.dhDepthTexture = dhDepthTexture;
+		this.shaderPackMode = shaderPackMode;
+		this.sceneDepthTexture = sceneDepthTexture;
+		this.sceneColorTexture = sceneColorTexture;
 	}
 
 	@Override
-	protected void onApplyUniforms(RenderParam renderParams)
+	protected void onApplyUniforms(RenderParam unused)
 	{
+		MissingLodFogFrame frame = this.frame;
 		MissingLodCoverageMap map = this.coverageMap;
 
-		this.shader.setUniform(this.uInvMvmProj, this.inverseMvmProjMatrix);
-		this.shader.setUniform(this.uIsReverseZDepth, renderParams.renderDefinition.getDepthDirection() == EDhApiDepthDirection.REVERSE_Z);
-		this.shader.setUniform(this.uDepthIsZeroToPositiveOne, renderParams.renderDefinition.getDepthRange() == EDhApiDepthRange.ZERO_TO_POS_ONE);
+		this.shader.setUniform(this.uMvmProj, frame.mvmProj);
+		this.shader.setUniform(this.uInvMvmProj, frame.inverseMvmProj);
+		this.shader.setUniform(this.uIsReverseZDepth, frame.isReverseZDepth);
+		this.shader.setUniform(this.uDepthIsZeroToPositiveOne, frame.depthIsZeroToPositiveOne);
 
 		LWJGL.glUniform3f(this.uCoverageUv,
-			map.getUvOffset(renderParams.exactCameraPosition.x),
-			map.getUvOffset(renderParams.exactCameraPosition.z),
+			map.getUvOffset(frame.cameraX),
+			map.getUvOffset(frame.cameraZ),
 			1.0f / map.getMapWidthInBlocks());
 
-		this.shader.setUniform(this.uCameraY, (float) renderParams.exactCameraPosition.y);
+		this.shader.setUniform(this.uCameraY, (float) frame.cameraY);
 		this.shader.setUniform(this.uHeightMin, (float) map.getLevelMinY());
 		this.shader.setUniform(this.uHeightRange, (float) map.getLevelHeight());
 		this.shader.setUniform(this.uMaxSurfaceY, map.getMaxSurfaceY());
 		this.shader.setUniform(this.uMaxDistance, (float) (Config.Client.Advanced.Graphics.Quality.lodChunkRenderDistanceRadius.get() * LodUtil.CHUNK_WIDTH));
 
-		LWJGL.glUniform3f(this.uFogColor, this.fogColor.getRed() / 255.0f, this.fogColor.getGreen() / 255.0f, this.fogColor.getBlue() / 255.0f);
-		LWJGL.glUniform3f(this.uSkyColor, this.skyColor.getRed() / 255.0f, this.skyColor.getGreen() / 255.0f, this.skyColor.getBlue() / 255.0f);
-		this.shader.setUniform(this.uIntensity, this.intensity);
+		setColorUniform(this.uFogColor, frame.fogColor);
+		setColorUniform(this.uSkyColor, frame.skyColor);
+		this.shader.setUniform(this.uIntensity, frame.intensity);
+
+		this.shader.setUniform(this.uShaderPackMode, this.shaderPackMode);
 	}
+	private static void setColorUniform(int location, Color color)
+	{ LWJGL.glUniform3f(location, color.getRed() / 255.0f, color.getGreen() / 255.0f, color.getBlue() / 255.0f); }
 
 	@Override
-	protected void onRender(RenderParam renderParams)
+	protected void onRender(RenderParam unused)
 	{
 		GLMC.glBindFramebuffer(GL30.GL_FRAMEBUFFER, this.frameBuffer);
 		GLMC.disableScissorTest();
@@ -144,12 +168,29 @@ public class GlDhMissingLodFogShader extends GlAbstractShaderRenderer
 		GLMC.disableBlend();
 
 		GLMC.glActiveTexture(GL13.GL_TEXTURE0);
-		GLMC.glBindTexture(GlDhMetaRenderer.INSTANCE.getActiveDepthTextureId());
+		GLMC.glBindTexture(this.dhDepthTexture);
 		LWJGL.glUniform1i(this.uDhDepthTexture, 0);
 
 		GLMC.glActiveTexture(GL13.GL_TEXTURE1);
 		GLMC.glBindTexture(this.coverageTexture);
 		LWJGL.glUniform1i(this.uCoverageTexture, 1);
+
+		if (this.shaderPackMode)
+		{
+			GLMC.glActiveTexture(GL13.GL_TEXTURE2);
+			GLMC.glBindTexture(this.sceneDepthTexture);
+			LWJGL.glUniform1i(this.uSceneDepthTexture, 2);
+
+			GLMC.glActiveTexture(GL13.GL_TEXTURE3);
+			GLMC.glBindTexture(this.sceneColorTexture);
+			LWJGL.glUniform1i(this.uSceneColorTexture, 3);
+		}
+		else
+		{
+			// unused, but samplers must not point at the same unit as another sampler type
+			LWJGL.glUniform1i(this.uSceneDepthTexture, 2);
+			LWJGL.glUniform1i(this.uSceneColorTexture, 3);
+		}
 
 		GLMC.glActiveTexture(GL13.GL_TEXTURE0);
 

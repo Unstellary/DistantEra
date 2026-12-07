@@ -62,13 +62,27 @@ Fonctionnement :
      ils sont chargés, et le fondu vanilla existant mélange naturellement la jonction vers la couleur du brouillard.
 4. Couleur : celle du brouillard DH (fog vanilla : biome, dimension, météo), mélangée à la couleur du ciel
    pour les rayons qui montent.
-5. Désactivé automatiquement avec un shaderpack Iris (Iris court-circuite les passes post-traitement de DH),
-   pendant la passe d'ombre, sous l'eau / cécité, et si aucune zone n'est manquante (aucun coût GPU).
-6. Le moteur de rendu doit implémenter `IDhMissingLodFogRendererProvider` : seul OpenGL le fait pour l'instant
+5. Désactivé pendant la passe d'ombre, sous l'eau / cécité, et si aucune zone n'est manquante (aucun coût GPU).
+6. **Avec un shaderpack Iris** (option `applyWithShaderPacks`, activée par défaut) : Iris remplace les passes
+   post-traitement de DH et dessine son propre ciel, la passe ne peut donc pas aller dans l'image de DH.
+   - Pendant le rendu des LOD, le handler garde un instantané de la frame (`MissingLodFogFrame` : matrices,
+     caméra, couleurs) au lieu de dessiner.
+   - Le mixin `MixinGameRendererMissingLodFog` s'exécute juste après `LevelRenderer.renderLevel`, donc après la passe
+     finale d'Iris (injectée au retour de cette méthode) et avant que Minecraft efface la profondeur pour la main.
+     Le framebuffer principal contient alors l'image finale du shaderpack, la profondeur de Minecraft celle de la
+     scène, et la texture de profondeur de DH (que DH garde même sous Iris) celle des LOD.
+   - La passe ignore les pixels où Minecraft a dessiné quelque chose (terrain vanilla, entités, main), embrume les
+     LOD et les trous comme sans shaderpack, et prend la **couleur du ciel du shaderpack** légèrement au-dessus de
+     l'horizon dans la même direction (lue dans une copie de l'image finale) ; repli sur la couleur du brouillard
+     vanilla si aucun ciel n'est visible dans cette direction.
+   - La première version se désactivait simplement avec un shaderpack ; signalé en jeu (« fog de chunk qui
+     fonctionne pas avec shaders »).
+7. Le moteur de rendu doit implémenter `IDhMissingLodFogRendererProvider` : seul OpenGL le fait pour l'instant
    (Blaze3D/Vulkan plus tard, la logique core est réutilisable telle quelle).
 
 Options (`Graphiques > Brouillard > Brouillard des zones sans LOD`, FR + EN) :
-`enableMissingLodFog` (oui), `intensity` (1.0), `fadeInSeconds` (1.5 s), `transitionWidth` (128 blocs).
+`enableMissingLodFog` (oui), `applyWithShaderPacks` (oui), `intensity` (1.0), `fadeInSeconds` (1.5 s),
+`transitionWidth` (128 blocs).
 
 Aucun changement du format de la base de données.
 
@@ -86,8 +100,20 @@ regard sud, LOD effacés avant chaque essai, captures à 0 / 15-20 / 30 / 60 s) 
 - *Serveur dédié* (client connecté au serveur de dev, LOD envoyés par le serveur) : même comportement, aucune erreur
   côté client ni serveur.
 
-**Restant à tester** : shaderpack Iris (installation des jars Iris/Sodium dans l'environnement de test en attente
-d'autorisation), contraptions Create / véhicules Aeronautics, coût GPU de la passe.
+- *Shaderpack Iris* (Iris 1.8.14-beta.1 + Sodium 0.8.13, Complementary Reimagined r5.10.1), première version qui se
+  désactivait avec un shaderpack : aucun crash ni erreur, aucun artefact.
+- *Passe par-dessus le shaderpack* (2026-12-07) : shader compilé et lié par le pilote (AMD RX 7900 XT, contexte
+  OpenGL 3.3 caché) ; test fonctionnel sur une scène synthétique (`fog_shader_test.py`, hors dépôt) : pixels vanilla
+  jamais embrumés, trous sous l'horizon et LOD non couverts embrumés à la couleur du ciel du shaderpack, ciel
+  dégagé, mode sans shaderpack inchangé ; 7/7 vérifications OK. Point d'injection vérifié dans le bytecode de
+  `GameRenderer.renderLevel` (1.21.1) et dans celui d'Iris (`iris$endLevelRender` au retour de `renderLevel`).
+  **Pas encore vu en jeu avec un shaderpack.**
+- *Create 6.0.10 + Create Aeronautics 1.3.3 + Sable 2.0.6* (serveur + client) : chargement sans erreur ; contraption
+  Create (piston mécanique + croix de voiles, construite par commandes) assemblée et déplacée plusieurs fois devant
+  la caméra : rendu correct par-dessus les LOD, aucun artefact, aucune erreur.
+
+**Restant à tester** : véhicule Aeronautics en mouvement (son assemblage demande une interaction en jeu),
+coût GPU de la passe (sera mesuré avec le protocole de l'objectif 3).
 
 ### Objectif 2 — LOD de haute qualité lors d'un zoom
 

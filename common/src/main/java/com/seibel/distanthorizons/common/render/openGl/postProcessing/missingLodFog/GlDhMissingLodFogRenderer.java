@@ -19,12 +19,13 @@
 
 package com.seibel.distanthorizons.common.render.openGl.postProcessing.missingLodFog;
 
+import com.seibel.distanthorizons.common.render.openGl.GlDhMetaRenderer;
 import com.seibel.distanthorizons.common.render.openGl.glObject.GLState;
 import com.seibel.distanthorizons.common.wrappers.minecraft.MinecraftGLWrapper;
 import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector;
-import com.seibel.distanthorizons.core.render.RenderParam;
 import com.seibel.distanthorizons.core.render.missingLodFog.IDhMissingLodFogRenderer;
 import com.seibel.distanthorizons.core.render.missingLodFog.MissingLodCoverageMap;
+import com.seibel.distanthorizons.core.render.missingLodFog.MissingLodFogFrame;
 import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IMinecraftRenderWrapper;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
@@ -40,7 +41,8 @@ import static com.seibel.distanthorizons.lwjgl.LWJGLServiceProvider.LWJGL;
  * DistantEra: OpenGL implementation of the missing LOD fog. <br><br>
  *
  * {@link GlDhMissingLodFogShader} - draws the fog into a texture. <br>
- * {@link GlDhMissingLodFogApplyShader} - blends that texture onto DH's framebuffer. <br>
+ * {@link GlDhMissingLodFogApplyShader} - blends that texture onto DH's framebuffer,
+ * or onto Minecraft's after the shader pack's final pass when one is in use. <br>
  */
 public class GlDhMissingLodFogRenderer implements IDhMissingLodFogRenderer
 {
@@ -54,6 +56,8 @@ public class GlDhMissingLodFogRenderer implements IDhMissingLodFogRenderer
 	private int fogFramebuffer = -1;
 	private int fogTexture = -1;
 	private int coverageTexture = -1;
+	/** copy of the shader pack's final image, only used with a shader pack */
+	private int sceneColorTexture = -1;
 
 
 
@@ -82,14 +86,30 @@ public class GlDhMissingLodFogRenderer implements IDhMissingLodFogRenderer
 		this.fogFramebuffer = LWJGL.glGenFramebuffers();
 		GLMC.glBindFramebuffer(GL30.GL_FRAMEBUFFER, this.fogFramebuffer);
 
-		this.fogTexture = GLMC.glGenTextures();
-		GLMC.glBindTexture(this.fogTexture);
+		this.fogTexture = createColorTexture(width, height);
+		LWJGL.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, this.fogTexture, 0);
+	}
+
+	/** RGBA8, linear filtering, no mipmaps, leaves the texture bound */
+	private static int createColorTexture(int width, int height)
+	{
+		int texture = GLMC.glGenTextures();
+		GLMC.glBindTexture(texture);
 		LWJGL.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, width, height, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, (ByteBuffer) null);
 		LWJGL.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
 		LWJGL.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
 		LWJGL.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_BASE_LEVEL, 0);
 		LWJGL.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL, 0);
-		LWJGL.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, this.fogTexture, 0);
+		return texture;
+	}
+
+	private void deleteSceneColorTexture()
+	{
+		if (this.sceneColorTexture != -1)
+		{
+			GLMC.glDeleteTextures(this.sceneColorTexture);
+			this.sceneColorTexture = -1;
+		}
 	}
 
 	private void createCoverageTexture()
@@ -157,39 +177,87 @@ public class GlDhMissingLodFogRenderer implements IDhMissingLodFogRenderer
 	//region
 
 	@Override
-	public void render(RenderParam renderParams, MissingLodCoverageMap coverageMap, Color fogColor, Color skyColor, float intensity)
+	public void render(MissingLodFogFrame frame, MissingLodCoverageMap coverageMap)
 	{
 		try (GLState state = new GLState())
 		{
 			int width = MC_RENDER.getTargetFramebufferViewportWidth();
 			int height = MC_RENDER.getTargetFramebufferViewportHeight();
-			if (this.width != width || this.height != height)
-			{
-				this.width = width;
-				this.height = height;
-				this.createFramebuffer(width, height);
-			}
+			this.prepareTextures(coverageMap, width, height, false);
 
-			boolean newTexture = false;
-			if (this.coverageTexture == -1)
-			{
-				this.createCoverageTexture();
-				newTexture = true;
-			}
-			if (coverageMap.consumeTextureDirty() || newTexture)
-			{
-				this.uploadCoverage(coverageMap);
-			}
+			GlDhMissingLodFogShader.INSTANCE.prepare(frame, coverageMap,
+				this.fogFramebuffer, this.coverageTexture, GlDhMetaRenderer.INSTANCE.getActiveDepthTextureId(),
+				false, -1, -1);
+			GlDhMissingLodFogShader.INSTANCE.render(null);
 
-			GlDhMissingLodFogShader.INSTANCE.frameBuffer = this.fogFramebuffer;
-			GlDhMissingLodFogShader.INSTANCE.coverageTexture = this.coverageTexture;
-			GlDhMissingLodFogShader.INSTANCE.prepare(renderParams, coverageMap, fogColor, skyColor, intensity);
-			GlDhMissingLodFogShader.INSTANCE.render(renderParams);
-
-			GlDhMissingLodFogApplyShader.INSTANCE.fogTexture = this.fogTexture;
-			GlDhMissingLodFogApplyShader.INSTANCE.readFramebuffer = this.fogFramebuffer;
-			GlDhMissingLodFogApplyShader.INSTANCE.render(renderParams);
+			this.applyFog(GlDhMetaRenderer.INSTANCE.getActiveFramebufferId());
 		}
+	}
+
+	@Override
+	public void renderOverShaderPack(MissingLodFogFrame frame, MissingLodCoverageMap coverageMap,
+			int targetFramebufferId, int sceneDepthTextureId, int width, int height)
+	{
+		int dhDepthTexture = GlDhMetaRenderer.INSTANCE.getActiveDepthTextureId();
+		if (dhDepthTexture == -1
+			|| width <= 0 || height <= 0)
+		{
+			return;
+		}
+
+		try (GLState state = new GLState())
+		{
+			this.prepareTextures(coverageMap, width, height, true);
+
+			// the pass reads the shader pack's image (for its sky color) while drawing onto it,
+			// so it reads a copy
+			GLMC.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, targetFramebufferId);
+			GLMC.glBindTexture(this.sceneColorTexture);
+			LWJGL.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
+			GLMC.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
+
+			GlDhMissingLodFogShader.INSTANCE.prepare(frame, coverageMap,
+				this.fogFramebuffer, this.coverageTexture, dhDepthTexture,
+				true, sceneDepthTextureId, this.sceneColorTexture);
+			GlDhMissingLodFogShader.INSTANCE.render(null);
+
+			this.applyFog(targetFramebufferId);
+		}
+	}
+
+	private void prepareTextures(MissingLodCoverageMap coverageMap, int width, int height, boolean needsSceneColor)
+	{
+		if (this.width != width || this.height != height)
+		{
+			this.width = width;
+			this.height = height;
+			this.createFramebuffer(width, height);
+			this.deleteSceneColorTexture();
+		}
+
+		if (needsSceneColor && this.sceneColorTexture == -1)
+		{
+			this.sceneColorTexture = createColorTexture(width, height);
+		}
+
+		boolean newTexture = false;
+		if (this.coverageTexture == -1)
+		{
+			this.createCoverageTexture();
+			newTexture = true;
+		}
+		if (coverageMap.consumeTextureDirty() || newTexture)
+		{
+			this.uploadCoverage(coverageMap);
+		}
+	}
+
+	private void applyFog(int targetFramebufferId)
+	{
+		GlDhMissingLodFogApplyShader.INSTANCE.fogTexture = this.fogTexture;
+		GlDhMissingLodFogApplyShader.INSTANCE.readFramebuffer = this.fogFramebuffer;
+		GlDhMissingLodFogApplyShader.INSTANCE.targetFramebuffer = targetFramebufferId;
+		GlDhMissingLodFogApplyShader.INSTANCE.render(null);
 	}
 
 	@Override
@@ -213,6 +281,7 @@ public class GlDhMissingLodFogRenderer implements IDhMissingLodFogRenderer
 			GLMC.glDeleteTextures(this.coverageTexture);
 			this.coverageTexture = -1;
 		}
+		this.deleteSceneColorTexture();
 		this.width = -1;
 		this.height = -1;
 	}
