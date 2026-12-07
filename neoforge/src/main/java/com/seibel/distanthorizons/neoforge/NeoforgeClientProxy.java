@@ -72,7 +72,12 @@ public class NeoforgeClientProxy implements AbstractModInitializer.IEventProxy
 	
 	
 	@Override
-	public void registerEvents() { NeoForge.EVENT_BUS.register(this); }
+	public void registerEvents()
+	{
+		NeoForge.EVENT_BUS.register(this);
+		// DistantEra: built-in zoom key
+		NeoForge.EVENT_BUS.register(NeoforgeNativeZoom.INSTANCE);
+	}
 	
 	
 	
