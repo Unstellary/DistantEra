@@ -89,6 +89,160 @@ regard sud, LOD effacés avant chaque essai, captures à 0 / 15-20 / 30 / 60 s) 
 **Restant à tester** : shaderpack Iris (installation des jars Iris/Sodium dans l'environnement de test en attente
 d'autorisation), contraptions Create / véhicules Aeronautics, coût GPU de la passe.
 
+### Objectif 2 — LOD de haute qualité lors d'un zoom
+
+Branche `feat/zoom-lod` (dépôt principal et core). DH 3.4.0 avait déjà un mécanisme de zoom
+(`CameraZoom` : grossissement lu dans la matrice de projection de chaque image, donc compatible avec la
+longue-vue et n'importe quel mod de zoom ; dans le cône de vue, la distance est divisée par le grossissement
+pour choisir le niveau de détail). Nous l'avons amélioré, sans le dupliquer.
+
+Commits du core (dans l'ordre) :
+1. `Stabilize camera zoom: immutable snapshot, hysteresis and grace period`
+2. `Use the tree's tick position for adjacent LOD detail checks`
+3. `Prioritize LODs visible through a zoomed camera`
+4. `Cache GPU buffers of dropped zoom LODs for quick re-zooming`
+
+#### Ce qui a changé, et pourquoi
+
+**État du zoom thread-safe** (`CameraZoom`, `ZoomCone`, `CameraZoomUpdater`).
+Avant, les champs de `CameraZoom.INSTANCE` étaient écrits par le thread de rendu et lus par le thread du
+quad tree (toutes les 100 ms) sans synchronisation : un tick pouvait voir un grossissement d'une image et une
+direction d'une autre. Désormais `CameraZoomUpdater` (thread de rendu, une fois par image, toujours ignoré
+pendant la passe d'ombre d'Iris) calcule un instantané **immuable** `CameraZoom` publié via une référence
+`volatile`. `LodQuadTree` le lit **une seule fois par tick** et l'utilise pour tout le tick.
+
+**Hystérésis** (`ZoomStateMachine`, logique pure testée).
+Le grossissement brut change à chaque image pendant une animation de zoom. Il est maintenant :
+- quantifié par demi-niveau de détail (pas N = `quadraticBase^(N/2)`) ;
+- augmenté immédiatement quand on zoome, mais diminué seulement quand il passe nettement sous le pas
+  courant (marge d'un demi-pas) ;
+- activé à partir de ×1,5 et désactivé seulement sous ×1,3 (les effets de FOV vanilla, l'arc, la nage ou le
+  sprint ne déclenchent rien).
+Résultat : l'arbre ne change d'avis que quelques fois pendant une animation de zoom, au lieu de chaque tick.
+
+**Délai de grâce** : quand on dézoome (ou qu'on zoome moins fort), le cône précédent (le plus fort) est
+conservé pendant `zoomQualityRetentionSeconds` secondes (5 par défaut). Les LOD fins restent donc affichés
+et rezoomer dans ce délai est instantané. Le cône conservé sert uniquement à garder le détail, jamais à
+prioriser le chargement. Il disparaît plus tôt si le nouveau zoom le couvre (même direction, au moins le même
+grossissement).
+
+**Priorité au cône de zoom.**
+Pendant un zoom, tout le travail est ordonné par **distance apparente** (distance ÷ grossissement, augmentée
+jusqu'à ×2 vers le bord du cône pour que le centre de l'écran passe en premier) au lieu de la distance réelle :
+- chargement des données de rendu (`LodQuadTree.loadQueuedSections`) : les sections dans le cône sont
+  soumises en premier (l'exécuteur de chargement est FIFO, l'ordre de soumission est donc la priorité) ;
+  à l'intérieur du cône on garde « détail grossier d'abord » (raffinement progressif, pas de trous) ;
+- recherche des positions à générer et file des positions manquantes (`LodQuadTree`,
+  `QuadTreeTickNodeHolder`) ;
+- file de génération du monde en solo (`WorldGenerationQueue`) ;
+- file de requêtes LOD en multijoueur (`AbstractFullDataNetworkRequestQueue`, donc `RemoteWorldRetrievalQueue`).
+Sans zoom (ou avec l'option désactivée), chaque comparateur retombe exactement sur l'ordre d'origine.
+Sur un serveur dédié, aucun zoom n'est jamais publié : aucun changement de comportement côté serveur.
+
+**Cache des LOD zoomés abandonnés** (`SizeBoundedLruCache`, `LodQuadTree`, `LodRenderSection`,
+`LodBufferContainer`).
+Quand une section qui n'existait qu'à cause du zoom est supprimée (fin du délai de grâce, ou panoramique
+pendant le zoom), son `LodBufferContainer` déjà envoyé au GPU est placé dans un cache LRU borné au lieu d'être
+libéré. Quand l'arbre recrée une section à cette position (on rezoome au même endroit), elle reprend ces
+buffers immédiatement : ni lecture SQLite, ni reconstruction de la géométrie, ni nouvel envoi au GPU.
+- *Choix des buffers GPU plutôt qu'un cache CPU* : le coût d'un rezoom vient de toute la chaîne (lecture SQLite
+  des données + voisines, transformation, construction des quads, envoi au GPU). Garder les buffers GPU
+  supprime toute cette chaîne et n'est pas invasif ici : `LodBufferContainer` est déjà un objet autonome dont
+  la libération (`close()`) met elle-même les appels GL en file sur le thread de rendu. Un cache CPU
+  (`ColumnRenderSource`) n'économiserait que la lecture SQLite et garderait la construction et l'envoi.
+- *Quelles sections* : uniquement celles plus fines que ce que l'arbre voudrait sans zoom (« boostées »).
+  Les sections abandonnées en marchant normalement ne sont pas mises en cache.
+- *Comptabilité mémoire* : taille des données de sommets + index envoyées (calculée avant l'envoi), plafond
+  `zoomQualityCacheSizeInMb` (128 Mo par défaut, 0 = désactivé). C'est une estimation : surcoût du pilote et
+  petit buffer d'uniformes non comptés.
+- *Invalidation* : quand la position est rechargée (données modifiées par la génération, le réseau ou une
+  modification de chunk, y compris les voisines qui sont rechargées avec elle), quand elle sort de l'arbre,
+  quand le cache de rendu est vidé (changement de ressources ou de réglages), à la fermeture de l'arbre, et au
+  bout de 5 minutes dans tous les cas. Des buffers créés pour un autre moteur de rendu ne sont jamais réutilisés.
+- *Libération* : toute sortie du cache sans réutilisation appelle `LodBufferContainer.close()`, qui fait la
+  suppression GL sur le thread de rendu (jamais d'appel GL depuis le thread du quad tree).
+
+**Raccords entre LOD** : `LodRenderSection.isAdjacentPosSameDetailLevel` utilisait la position du joueur
+(`MC.getPlayerBlockPos()`) et l'état de zoom « en direct », alors que l'arbre choisit les détails depuis la
+position de la caméra (par défaut) et l'instantané de zoom de son dernier tick. En caméra libre, en troisième
+personne ou pendant un zoom, le test des voisines pouvait donc se tromper (raccords visibles). Il utilise
+maintenant la position et l'instantané de zoom du dernier tick de l'arbre.
+
+#### Limite « détail de section < 12 » : évaluée, conservée
+Le boost de zoom ne s'applique qu'aux nœuds de détail de section < 12
+(`FullDataUpdatePropagatorV2.HIGHEST_DOWNSAMPLE_DETAIL_LEVEL`). Au-delà, le propagateur ne pousse pas les
+données d'un parent vers ses enfants (`setApplyToChild(false)`) : les enfants d'une section 12+ n'ont des
+données que si elles ont été générées/reçues à leur propre niveau. Lever la limite ferait découper ces
+sections en enfants vides ou partiels (trous ou scintillements) et demanderait de générer d'énormes zones
+lointaines (chaque niveau en plus ×4 sections). En pratique la limite ne concerne que les très grandes
+distances : le détail 12 n'est choisi qu'au-delà de ~4 096 blocs (qualité horizontale LOWEST),
+~8 192 (LOW), ~12 288 (MEDIUM, par défaut) et ~36 000 blocs (EXTREME). **Décision : limite conservée.**
+L'assouplir supposerait de propager les données vers le bas au-delà du niveau 12 (coût disque et CPU) ; à
+revoir seulement si le besoin apparaît.
+
+#### Qualité visuelle lointaine (objectif secondaire)
+Pas de changement : la qualité verticale est déjà appliquée par niveau de détail des données
+(`EDhApiVerticalQuality.calculateMaxNumberOfVerticalSlicesAtDetailLevel`), donc les LOD plus fins obtenus en
+zoomant ont automatiquement plus de tranches verticales.
+
+#### Options (Config → Avancé → Graphismes → Qualité)
+| Option | Défaut | Rôle |
+|---|---|---|
+| `increaseQualityWhenZoomedIn` (existante) | `true` | Active tout le mécanisme. |
+| `maxZoomQualityIncrease` (existante) | `4` (1-6) | Nombre max de niveaux de détail ajoutés par le zoom. |
+| `zoomQualityRetentionSeconds` | `5` (0-60) | Délai de grâce après un dézoom ; 0 = abandon immédiat. |
+| `zoomQualityCacheSizeInMb` | `128` (0-2048) | Mémoire GPU max du cache des LOD zoomés ; 0 = désactivé. |
+| `prioritizeZoomedLods` | `true` | Charge et génère d'abord ce qui est visible dans le zoom. |
+
+Clés de traduction ajoutées dans `en_us.json` et `fr_fr.json` (nom + `.@tooltip`), JSON validé.
+
+#### Ce qui a été testé (et comment)
+- Compilation : `./gradlew neoforge:assemble -PmcVer=1.21.1` → BUILD SUCCESSFUL.
+- Tests unitaires JUnit (core) :
+  `./gradlew core:test --tests tests.ZoomStateMachineTest --tests tests.SizeBoundedLruCacheTest --tests tests.QuadTreeTest --tests tests.DhSectionPosTest -PmcVer=1.21.1`
+  → 52 tests, 0 échec :
+  - `ZoomStateMachineTest` (13) : seuils d'entrée/sortie, quantification, hystérésis des pas, absence de
+    nouvel instantané quand le grossissement oscille, délai de grâce (expiration, dézoom progressif, rezoom au
+    même endroit ou ailleurs, regard vertical), grossissement par cône, ordre de priorité ;
+  - `SizeBoundedLruCacheTest` (7) : éviction LRU par taille, transfert de propriété, valeur trop grosse ou cache
+    désactivé, réduction du plafond, remplacement, invalidation, expiration ;
+  - `QuadTreeTest` et `DhSectionPosTest` (existants) : toujours verts.
+- **Rien n'a été testé en jeu.**
+
+#### À tester en jeu
+1. **Longue-vue** (solo, monde déjà généré, distance de rendu ≥ 256 chunks) : viser une montagne lointaine ;
+   le centre de la vue doit s'affiner en premier, puis le reste du cône. Pas de trous, pas de raccords visibles
+   entre LOD de détails différents.
+2. **Mod de zoom à animation progressive** (ex. Zoomify/OK Zoomer) : zoom/dézoom lents ; les LOD ne doivent
+   pas se recharger en boucle pendant l'animation (activer `showRenderSectionStatus` en debug : peu de sections
+   jaunes pendant l'animation).
+3. **Dézoom puis rezoom en moins de 5 s** : affichage instantané (rien à recharger). Rezoom après 5 s au même
+   endroit : quasi instantané grâce au cache (pas de passage par des LOD grossiers).
+4. **Panoramique pendant le zoom** puis retour sur la zone initiale : réaffichage immédiat (cache).
+5. **Plafond mémoire** : mettre `zoomQualityCacheSizeInMb` à 0, puis à une petite valeur (ex. 16) ; vérifier
+   qu'il n'y a ni fuite de mémoire GPU (compteur VRAM du pilote/F3 stable après plusieurs cycles zoom/dézoom
+   sur différentes zones), ni erreur GL dans les logs. Remettre 128.
+6. **Données modifiées pendant la mise en cache** : zoomer sur une zone, dézoomer, attendre la fin du délai,
+   modifier des blocs (ou laisser la génération finir) dans cette zone, rezoomer : les LOD doivent montrer
+   l'état à jour.
+7. **Changement de ressources / shaders (Iris)** et changement de réglage de qualité pendant qu'il y a des LOD
+   en cache : pas de géométrie incorrecte ni de crash.
+8. **Options** : `zoomQualityRetentionSeconds = 0` (abandon immédiat), `prioritizeZoomedLods = false` (ordre
+   d'origine), `increaseQualityWhenZoomedIn = false` (aucun effet du zoom).
+9. **Multijoueur** (serveur avec DH) : zoom sur une zone pas encore téléchargée ; les requêtes doivent viser
+   d'abord le centre du zoom, sans dépasser les limites de débit du serveur ni provoquer d'erreurs réseau.
+10. **Caméra libre / troisième personne** avec `useCameraPositionForQualityDropOff` activé : pas de raccords
+   entre LOD de détails différents.
+
+#### Risques connus
+- Les buffers en cache occupent de la VRAM en plus (au maximum le plafond configuré).
+- Une section reprise du cache garde la géométrie de bord calculée à l'époque (voisines de même détail ou non) ;
+  si le détail des voisines a changé entre-temps, un léger raccord est possible jusqu'au prochain rechargement
+  (même comportement que DH pour les sections qui ne se rechargent pas). L'expiration à 5 minutes limite ce cas.
+- Les tâches déjà dans la file FIFO du chargeur avant le début du zoom restent devant les sections du cône ;
+  la priorité ne s'applique qu'aux nouvelles soumissions.
+- La priorité dans `WorldGenerationQueue` utilise le zoom du joueur local (solo / hôte LAN uniquement).
+
 ## Benchmarks
 
 _(À venir : protocole de mesure de référence, puis mesures avant/après pour chaque optimisation.)_
