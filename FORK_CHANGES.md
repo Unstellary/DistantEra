@@ -156,7 +156,15 @@ Clés de traduction ajoutées dans `en_us.json` et `fr_fr.json` (nom + `.@toolti
   - `SizeBoundedLruCacheTest` (7) : éviction LRU par taille, transfert de propriété, valeur trop grosse ou cache
     désactivé, réduction du plafond, remplacement, invalidation, expiration ;
   - `QuadTreeTest` et `DhSectionPosTest` (existants) : toujours verts.
-- **Rien n'a été testé en jeu.**
+- **En jeu** (2026-12-07, branche locale d'intégration brouillard + zoom, serveur dédié de dev + client connecté,
+  seed 8675309, caméra en (16.5, 150, 80.5) regard sud) : le zoom ×2 est simulé sans entrée clavier en mettant la
+  vitesse de déplacement du joueur à 0 par RCON (`attribute Dev minecraft:generic.movement_speed base set 0`),
+  ce qui divise le FOV par ~2 comme un mod de zoom.
+  - zoom ×2, à 2 s : plaine lointaine encore en LOD grossier (plat, sans arbres) ; à 45 s : même zone en haute
+    qualité (arbres distincts, cerisiers visibles) → montée en qualité dans le cône confirmée ;
+  - dézoom 10 s (au-delà du délai de grâce de 5 s) puis rezoom : la haute qualité réapparaît en 1 s → cache confirmé ;
+  - aucune erreur dans les logs client et serveur.
+  Pas encore testé en jeu : longue-vue / mod de zoom réel, zoom en solo, plafond mémoire du cache, raccords.
 
 #### À tester en jeu
 1. **Longue-vue** (solo, monde déjà généré, distance de rendu ≥ 256 chunks) : viser une montagne lointaine ;
