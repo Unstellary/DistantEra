@@ -362,7 +362,8 @@ public class ClientBlockStateColorCache
 					direction = COLOR_RESOLUTION_DIRECTION_ORDER[i];
 					try
 					{
-						quads = this.getQuadsForDirection(direction);
+						// DistantEra: the missing texture sprite is never used as a color
+						quads = ClientBlockStateTextureCache.withoutMissingSprites(this.getQuadsForDirection(direction), this.blockStateWrapper, "color");
 					}
 					catch (Exception ignore)
 					{
@@ -386,7 +387,7 @@ public class ClientBlockStateColorCache
 				{
 					try
 					{
-						quads = this.getUnculledQuads();
+						quads = ClientBlockStateTextureCache.withoutMissingSprites(this.getUnculledQuads(), this.blockStateWrapper, "color");
 					}
 					catch (Exception ignore)
 					{
@@ -472,6 +473,7 @@ public class ClientBlockStateColorCache
 				else
 				{
 					// Backup method.
+					ColorFallbackTracker.record(this.blockStateWrapper, "color", "no usable model quads, using the particle sprite");
 					this.needPostTinting = false;
 					this.tintIndex = 0;
 					this.baseColor = this.getParticleIconColor();
@@ -501,8 +503,9 @@ public class ClientBlockStateColorCache
 			}
 			catch (Exception getParticleIconError)
 			{
-				LOGGER.warn("Failed to get particle icon color for block ["+this.blockStateWrapper.getSerialString()+"], error: ["+getParticleIconError.getMessage()+"], block will render as hot pink.", getParticleIconError);
-				this.baseColor = ColorUtil.HOT_PINK;
+				LOGGER.warn("Failed to get particle icon color for block ["+this.blockStateWrapper.getSerialString()+"], error: ["+getParticleIconError.getMessage()+"], block will use its map color.", getParticleIconError);
+				// DistantEra: map color or neutral gray, never hot pink
+				this.baseColor = ColorFallbackTracker.getMapColorOrGray(this.blockStateWrapper, "color", "particle sprite failed");
 			}
 		}
 		finally
@@ -531,7 +534,8 @@ public class ClientBlockStateColorCache
 				
 				for (BakedQuad quad : quads)
 				{
-					if (ClientBlockStateTextureCache.isQuadTinted(quad))
+					if (ClientBlockStateTextureCache.isQuadTinted(quad)
+						&& ClientBlockStateTextureCache.getUnusableSpriteProblem(ClientBlockStateTextureCache.getQuadSprite(quad)) == null)
 					{
 						return quad;
 					}
@@ -715,15 +719,23 @@ public class ClientBlockStateColorCache
 			return ColorUtil.INVISIBLE;
 		}
 
-		return calculateColorFromTexture(
+		TextureAtlasSprite particleSprite =
 			#if MC_VER <= MC_1_12_2
-			Minecraft.getMinecraft().getBlockRendererDispatcher().getBlockModelShapes().getTexture(this.blockState),
+			Minecraft.getMinecraft().getBlockRendererDispatcher().getBlockModelShapes().getTexture(this.blockState);
 			#elif MC_VER <= MC_1_21_11
-			Minecraft.getInstance().getModelManager().getBlockModelShaper().getParticleIcon(this.blockState),
+			Minecraft.getInstance().getModelManager().getBlockModelShaper().getParticleIcon(this.blockState);
 			#else
-			Minecraft.getInstance().getModelManager().getBlockStateModelSet().get(this.blockState).particleMaterial().sprite(),
+			Minecraft.getInstance().getModelManager().getBlockStateModelSet().get(this.blockState).particleMaterial().sprite();
 			#endif
-				EColorMode.getColorMode(this.blockState.getBlock()));
+		
+		// DistantEra: the missing texture sprite (pink and black) is never used as a color
+		String problem = ClientBlockStateTextureCache.getUnusableSpriteProblem(particleSprite);
+		if (problem != null)
+		{
+			return ColorFallbackTracker.getMapColorOrGray(this.blockStateWrapper, "color", "particle sprite " + problem);
+		}
+		
+		return calculateColorFromTexture(particleSprite, EColorMode.getColorMode(this.blockState.getBlock()));
 	}
 	#endif
 	

@@ -72,7 +72,14 @@ public class NeoforgeClientProxy implements AbstractModInitializer.IEventProxy
 	
 	
 	@Override
-	public void registerEvents() { NeoForge.EVENT_BUS.register(this); }
+	public void registerEvents()
+	{
+		NeoForge.EVENT_BUS.register(this);
+		#if MC_VER == MC_1_21_1
+		// DistantEra
+		NeoForge.EVENT_BUS.addListener(NeoforgeColorDebugCommand::onRegisterClientCommands);
+		#endif
+	}
 	
 	
 	

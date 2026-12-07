@@ -201,6 +201,7 @@ public class ClientBlockStateTextureCache
 	{
 		TEXTURES_BY_BLOCK_WRAPPER.clear();
 		MODELS_BY_BLOCK_WRAPPER.clear();
+		ColorFallbackTracker.clear();
 	}
 	
 	//endregion
@@ -218,7 +219,9 @@ public class ClientBlockStateTextureCache
 		ArrayList<DhBlockModelQuad> modelQuads, HashMap<TextureAtlasSprite, BlockFaceTexture> textureBySprite) throws Exception
 	{
 		Set<BakedQuad> quadsWithoutAmbientOcclusion = new HashSet<>();
-		List<BakedQuad> bakedQuads = QuadWrapper.getQuadsForDirection(blockStateWrapper.blockState, cullDirection, quadsWithoutAmbientOcclusion);
+		List<BakedQuad> bakedQuads = withoutMissingSprites(
+			QuadWrapper.getQuadsForDirection(blockStateWrapper.blockState, cullDirection, quadsWithoutAmbientOcclusion),
+			blockStateWrapper, "model");
 		if (bakedQuads == null)
 		{
 			return;
@@ -496,7 +499,7 @@ public class ClientBlockStateTextureCache
 			if (blockStateWrapper.isLiquid())
 			{
 				// liquids don't have models to rasterize, bake their sprite directly
-				BlockFaceTexture liquidTexture = bakeSpriteTexture(getParticleSprite(blockStateWrapper));
+				BlockFaceTexture liquidTexture = bakeSpriteTexture(blockStateWrapper, getParticleSprite(blockStateWrapper), "texture");
 				Arrays.fill(faceTextures, liquidTexture);
 				return faceTextures;
 			}
@@ -508,18 +511,20 @@ public class ClientBlockStateTextureCache
 		}
 		catch (Exception bakeError)
 		{
-			LOGGER.warn("Failed to bake face textures for block ["+blockStateWrapper.getSerialString()+"], error: ["+bakeError.getMessage()+"], block will render as hot pink.", bakeError);
+			LOGGER.warn("Failed to bake face textures for block ["+blockStateWrapper.getSerialString()+"], error: ["+bakeError.getMessage()+"], block will use its map color.", bakeError);
 		}
 		finally
 		{
 			BAKE_LOCK.unlock();
 		}
-		
+
 		for (int faceIndex = 0; faceIndex < faceTextures.length; faceIndex++)
 		{
 			if (faceTextures[faceIndex] == null)
 			{
-				faceTextures[faceIndex] = BlockFaceTexture.createErrorGridTexture();
+				// DistantEra: never the pink error grid
+				faceTextures[faceIndex] = BlockFaceTexture.createSolidColor(
+					ColorFallbackTracker.getMapColorOrGray(blockStateWrapper, "texture " + FACE_DIRECTIONS[faceIndex], "face texture baking failed"));
 			}
 		}
 		
@@ -531,7 +536,7 @@ public class ClientBlockStateTextureCache
 	{
 		#if MC_VER <= MC_1_7_10
 		TextureAtlasSprite sprite = getFaceSprite(blockStateWrapper, dhDirection);
-		return bakeSpriteTexture(sprite);
+		return bakeSpriteTexture(blockStateWrapper, sprite, "texture " + dhDirection);
 		
 		#else
 		
@@ -575,6 +580,9 @@ public class ClientBlockStateTextureCache
 				}
 			}
 			
+			// DistantEra: the missing texture sprite is never drawn
+			bakedQuads = withoutMissingSprites(bakedQuads, blockStateWrapper, "texture " + dhDirection);
+			
 			// try using the baked quads first if allowed
 			if (!blockStateWrapper.alwaysRasterizeTexture())
 			{
@@ -591,14 +599,14 @@ public class ClientBlockStateTextureCache
 					}
 					
 					// the quad doesn't face this side
-					return bakeSpriteTexture(getQuadSprite(faceQuad));
+					return bakeSpriteTexture(blockStateWrapper, getQuadSprite(faceQuad), "texture " + dhDirection);
 				}
 			}
 			
 			
 			// unculled quads (IE fence posts)
 			// can be visible from every direction
-			List<BakedQuad> unculledQuads = QuadWrapper.getUnculledQuads(blockStateWrapper.blockState);
+			List<BakedQuad> unculledQuads = withoutMissingSprites(QuadWrapper.getUnculledQuads(blockStateWrapper.blockState), blockStateWrapper, "texture " + dhDirection);
 			if (unculledQuads != null)
 			{
 				rasterQuadList.addAll(unculledQuads);
@@ -615,7 +623,7 @@ public class ClientBlockStateTextureCache
 			// blocks without quads (IE blocks rendered via block entities like chests)
 			// fall back to their particle texture
 			TextureAtlasSprite particleSprite = getParticleSprite(blockStateWrapper);
-			return bakeSpriteTexture(particleSprite);
+			return bakeSpriteTexture(blockStateWrapper, particleSprite, "texture " + dhDirection);
 		}
 		
 		return createTextureByRasterizingQuads(blockStateWrapper, dhDirection, rasterQuadList);
@@ -681,7 +689,7 @@ public class ClientBlockStateTextureCache
 			// nothing is visible from this direction,
 			// fall back to the particle texture since LODs expect
 			// every face to be renderable
-			return bakeSpriteTexture(getParticleSprite(blockStateWrapper));
+			return bakeSpriteTexture(blockStateWrapper, getParticleSprite(blockStateWrapper), "texture " + dhDirection);
 		}
 		
 		//endregion
@@ -690,21 +698,50 @@ public class ClientBlockStateTextureCache
 	}
 	#endif
 	
-	/** Copies the given sprite directly, used for blocks where rasterizing model quads isn't possible. */
-	private static BlockFaceTexture bakeSpriteTexture(@Nullable TextureAtlasSprite sprite)
+	/**
+	 * DistantEra: like {@link #bakeSpriteTexture(TextureAtlasSprite)} but a missing or unusable sprite
+	 * gives a solid texture of the block's map color (or neutral gray) instead of the pink error grid.
+	 */
+	private static BlockFaceTexture bakeSpriteTexture(BlockStateWrapper blockStateWrapper, @Nullable TextureAtlasSprite sprite, String where)
+	{
+		String problem = getUnusableSpriteProblem(sprite);
+		if (problem != null)
+		{
+			return BlockFaceTexture.createSolidColor(ColorFallbackTracker.getMapColorOrGray(blockStateWrapper, where, "particle sprite " + problem));
+		}
+		return bakeSpriteTexture(sprite);
+	}
+	/** @return null if the sprite can be used as a color/texture, otherwise why it can't */
+	@Nullable
+	static String getUnusableSpriteProblem(@Nullable TextureAtlasSprite sprite)
 	{
 		if (sprite == null)
 		{
-			return BlockFaceTexture.createErrorGridTexture();
+			return "missing";
+		}
+		if (TextureAtlasSpriteWrapper.isMissingSprite(sprite))
+		{
+			return "is the missing texture";
+		}
+		if (TextureAtlasSpriteWrapper.getWidth(sprite) <= 0
+			|| TextureAtlasSpriteWrapper.getHeight(sprite) <= 0)
+		{
+			return "is empty";
+		}
+		return null;
+	}
+	
+	/** Copies the given sprite directly, used for blocks where rasterizing model quads isn't possible. */
+	private static BlockFaceTexture bakeSpriteTexture(@Nullable TextureAtlasSprite sprite)
+	{
+		// DistantEra: callers filter out unusable sprites, gray is just a safety net (never the pink error grid)
+		if (getUnusableSpriteProblem(sprite) != null)
+		{
+			return BlockFaceTexture.createSolidColor(ColorFallbackTracker.NEUTRAL_GRAY);
 		}
 		
 		int spriteWidth = TextureAtlasSpriteWrapper.getWidth(sprite);
 		int spriteHeight = TextureAtlasSpriteWrapper.getHeight(sprite);
-		if (spriteWidth <= 0 
-			|| spriteHeight <= 0)
-		{
-			return BlockFaceTexture.createErrorGridTexture();
-		}
 		
 		int[] pixels = new int[TEXTURE_WIDTH_AND_HEIGHT * TEXTURE_WIDTH_AND_HEIGHT];
 		for (int u = 0; u < TEXTURE_WIDTH_AND_HEIGHT; u++)
@@ -1095,6 +1132,45 @@ public class ClientBlockStateTextureCache
 	#endif
 	
 	#if MC_VER > MC_1_7_10
+	/**
+	 * DistantEra: removes quads using Minecraft's missing texture sprite (pink and black),
+	 * IE models that couldn't load or dynamic models queried without their model data.
+	 * The next step of the fallback chain is used if no quad is left.
+	 */
+	@Nullable
+	static List<BakedQuad> withoutMissingSprites(@Nullable List<BakedQuad> quads, BlockStateWrapper blockStateWrapper, String where)
+	{
+		if (quads == null || quads.isEmpty())
+		{
+			return quads;
+		}
+		
+		List<BakedQuad> usableQuads = null;
+		for (int i = 0; i < quads.size(); i++)
+		{
+			BakedQuad quad = quads.get(i);
+			if (getUnusableSpriteProblem(getQuadSprite(quad)) != null)
+			{
+				if (usableQuads == null)
+				{
+					usableQuads = new ArrayList<>(quads.subList(0, i));
+				}
+				continue;
+			}
+			if (usableQuads != null)
+			{
+				usableQuads.add(quad);
+			}
+		}
+		
+		if (usableQuads == null)
+		{
+			return quads;
+		}
+		ColorFallbackTracker.record(blockStateWrapper, where, "ignored " + (quads.size() - usableQuads.size()) + " quad(s) using the missing texture");
+		return usableQuads;
+	}
+	
 	/** Picks which quad represents the face when several overlap. */
 	private static BakedQuad pickFaceQuad(List<BakedQuad> quadList)
 	{
