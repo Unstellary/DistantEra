@@ -52,8 +52,10 @@ Récupérer une mise à jour de l'upstream :
 - Zoom angulaire exact : tan(FOV'/2) = tan(FOV/2) / grossissement ; la main reste à son FOV propre.
 - **Aucun mixin** : uniquement des événements NeoForge (`RegisterKeyMappingsEvent`, `ClientTickEvent.Post`,
   `ViewportEvent.ComputeFov`, `InputEvent.MouseScrollingEvent`, `CalculatePlayerTurnEvent`).
-- **Pas de conflit** : désactivée automatiquement si Zoomify, OK Zoomer, Logical Zoom, WI Zoom ou Zoomed est
-  installé (message dans le log) ; DH continue alors d'augmenter la qualité quand ce mod zoome.
+- **Pas de conflit** : si la touche de zoom d'un autre mod (OK Zoomer, Zoomify…) est sur la même touche,
+  ce zoom se met en pause (message dans le log) ; DH continue alors d'augmenter la qualité quand ce mod zoome.
+  Avoir le mod installé ne suffit pas à couper la touche : la première version la coupait dès qu'OK Zoomer
+  était présent, même avec sa touche désassignée (signalé en jeu : « zoom non fonctionnel »).
 - Code : `neoforge/.../NeoforgeNativeZoom.java` ; options `Config.Client.Advanced.NativeZoom`.
 
 Options (*Avancé > Zoom*, FR + EN) : `enableNativeZoom` (oui), `zoomMagnification` (4,0 ; 1,5-50),
