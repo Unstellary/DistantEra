@@ -71,6 +71,12 @@ public class NeoforgeMain extends AbstractModInitializer
 {
 	public NeoforgeMain(IEventBus eventBus)
 	{
+		// DistantEra: built-in zoom key (client only, the class references client-only Minecraft code)
+		if (net.neoforged.fml.loading.FMLEnvironment.dist == net.neoforged.api.distmarker.Dist.CLIENT)
+		{
+			eventBus.addListener(NeoforgeNativeZoom::onRegisterKeyMappings);
+		}
+		
 		// handles singleplayer, LAN, and connecting to a server
 		eventBus.addListener((FMLClientSetupEvent e) ->
 		{
