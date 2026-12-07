@@ -21,7 +21,6 @@ import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.systems.CommandEncoder;
 import com.mojang.blaze3d.systems.GpuDevice;
 import com.mojang.blaze3d.systems.RenderPass;
-import com.mojang.blaze3d.systems.RenderPassDescriptor;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexFormat;
 #else
@@ -40,6 +39,7 @@ import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
 #if MC_VER <= MC_26_1_2
 #elif MC_VER <= MC_26_2_0
 import com.mojang.blaze3d.IndexType;
+import com.mojang.blaze3d.systems.RenderPassDescriptor;
 #else
 #endif
 
@@ -182,11 +182,13 @@ public class RenderPassWrapper implements AutoCloseable
 		#endif
 	}
 	
-	public void drawIndexed(int indexCount)
+	public void drawIndexed(int indexCount) { this.drawIndexed(indexCount, /*firstVertex*/ 0); }
+	/** firstVertex is added to every index */
+	public void drawIndexed(int indexCount, int firstVertex)
 	{ 
 		#if MC_VER <= MC_26_1_2
 		this.renderPass.drawIndexed(
-			/*indexStart*/ 0,
+			firstVertex,
 			/*firstIndex*/0,
 			indexCount,
 			/*instanceCount*/1);
@@ -194,8 +196,8 @@ public class RenderPassWrapper implements AutoCloseable
 		this.renderPass.drawIndexed(
 			indexCount,
 			/*instanceCount*/1,
-			/*firstVertex*/0,
-			/*vertexOffset*/0,
+			/*firstIndex*/0,
+			firstVertex,
 			/*firstInstance*/0);
 		#endif
 		
