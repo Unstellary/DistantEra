@@ -422,6 +422,9 @@ public class GlDhTerrainShaderProgram extends GlShaderProgram implements IDhApiS
 					
 					ApiEventInjector.INSTANCE.fireAllEvents(DhApiBeforeBufferRenderEvent.class, BEFORE_BUFFER_RENDER_EVENT_PARAM);
 					BEFORE_BUFFER_RENDER_EVENT_PARAM.clearLevelReferences();
+					
+					// DistantEra: shader packs bind their program in the event above, give it the block texture atlas
+					GlShaderPackBlockAtlasBinder.bindForActiveProgram();
 				}
 				
 				IDhApiVertexBufferWrapper[] vertexBuffers;
