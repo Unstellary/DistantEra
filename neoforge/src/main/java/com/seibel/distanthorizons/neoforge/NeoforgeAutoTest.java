@@ -62,6 +62,7 @@ import java.util.regex.Pattern;
  * tplocate Y YAW PITCH [DX DZ]     teleports to the located position
  * preset PERF|LOW|MEDIUM|HIGH      sets the DistantEra preset (applied ~3s later)
  * shaders on|off                   turns the Iris shader pack on or off
+ * pack FILE NAME                   switches to another shader pack (and turns shaders on)
  * fog on|off                       missing LOD fog
  * textures on|off                  textured LODs
  * hud on|off                       hides the HUD
@@ -263,6 +264,26 @@ public class NeoforgeAutoTest
 				IrisApi.getInstance().getConfig().setShadersEnabledAndApply(parts[1].equals("on"));
 				this.result("shaders " + parts[1]);
 				return false;
+			case "pack":
+			{
+				// Iris internals through reflection: the public API can't pick a pack
+				String packName = rest;
+				try
+				{
+					Class<?> irisClass = Class.forName("net.irisshaders.iris.Iris");
+					Object irisConfig = irisClass.getMethod("getIrisConfig").invoke(null);
+					irisConfig.getClass().getMethod("setShaderPackName", String.class).invoke(irisConfig, packName);
+					irisConfig.getClass().getMethod("setShadersEnabled", boolean.class).invoke(irisConfig, true);
+					irisConfig.getClass().getMethod("save").invoke(irisConfig);
+					irisClass.getMethod("reload").invoke(null);
+					this.result("pack " + packName);
+				}
+				catch (ReflectiveOperationException e)
+				{
+					this.result("pack: can't switch to [" + packName + "]: " + e);
+				}
+				return false;
+			}
 			case "fog":
 				Config.Client.Advanced.Graphics.Fog.MissingLodFog.enableMissingLodFog.set(parts[1].equals("on"));
 				return false;
