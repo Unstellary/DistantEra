@@ -48,3 +48,6 @@ build.properties
 
 # Don't add access transformers to git as they're dynamically generated
 accesstransformer.cfg
+
+# DistantEra: in-game bug captures, kept locally
+_screens_bugs/
