@@ -680,6 +680,11 @@ if (isNotCommonProject) {
                 {
                     runTask.args(rootProject.property("devClientArgs").toString().trim().split("\\s+"))
                 }
+                // DistantEra: extra dev client JVM arguments, IE: -PdevClientJvmArgs="-Ddistantera.autotest=../autotest/fog.txt"
+                if (rootProject.hasProperty("devClientJvmArgs"))
+                {
+                    runTask.jvmArgs(rootProject.property("devClientJvmArgs").toString().trim().split("\\s+"))
+                }
 
                 // enabling tracy causes constant memory growth so it isn't always desired
                 if (rootProject.minecraftEnableTracy == "true") 

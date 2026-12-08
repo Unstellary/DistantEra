@@ -80,6 +80,8 @@ public class NeoforgeClientProxy implements AbstractModInitializer.IEventProxy
 		#if MC_VER == MC_1_21_1
 		// DistantEra
 		NeoForge.EVENT_BUS.addListener(NeoforgeColorDebugCommand::onRegisterClientCommands);
+		// dev only, does nothing unless -Ddistantera.autotest is set
+		NeoforgeAutoTest.tryRegister();
 		#endif
 	}
 	

@@ -77,6 +77,8 @@ public class NeoforgeNativeZoom
 	private String loggedConflict = null;
 
 	private boolean zooming = false;
+	/** set by {@link NeoforgeAutoTest} (dev only), zooms as if the key was held */
+	public volatile boolean forcedByAutoTest = false;
 	private double targetMagnification = 1.0;
 	private double currentMagnification = 1.0;
 	private long lastFovUpdateNanos = 0;
@@ -101,8 +103,7 @@ public class NeoforgeNativeZoom
 		Minecraft mc = Minecraft.getInstance();
 		boolean wantsZoom = this.isEnabled()
 			&& mc.player != null
-			&& mc.screen == null
-			&& ZOOM_KEY.isDown();
+			&& ((mc.screen == null && ZOOM_KEY.isDown()) || this.forcedByAutoTest);
 
 		if (wantsZoom && !this.zooming)
 		{
