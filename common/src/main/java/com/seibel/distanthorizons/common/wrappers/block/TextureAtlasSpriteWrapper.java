@@ -140,6 +140,25 @@ public class TextureAtlasSpriteWrapper
 	
 	
 	
+	/**
+	 * DistantEra: true for Minecraft's "missing texture" sprite (pink and black checkerboard),
+	 * which must never be used as a LOD color or texture.
+	 */
+	public static boolean isMissingSprite(@org.jetbrains.annotations.Nullable TextureAtlasSprite sprite)
+	{
+		if (sprite == null)
+		{
+			return false;
+		}
+
+		#if MC_VER >= MC_1_20_1
+		// since 1.19.3 MissingTextureAtlasSprite only creates the sprite's contents, the sprite is identified by its name
+		return net.minecraft.client.renderer.texture.MissingTextureAtlasSprite.getLocation().equals(sprite.contents().name());
+		#else
+		return false;
+		#endif
+	}
+
 	public static int getWidth(TextureAtlasSprite texture)
 	{
 		#if MC_VER <= MC_1_12_2
