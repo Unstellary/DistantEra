@@ -27,7 +27,6 @@ import com.seibel.distanthorizons.core.config.Config;
 import com.seibel.distanthorizons.core.render.RenderParam;
 import com.seibel.distanthorizons.core.render.missingLodFog.MissingLodCoverageMap;
 import com.seibel.distanthorizons.core.render.missingLodFog.MissingLodFogFrame;
-import com.seibel.distanthorizons.core.util.LodUtil;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL30;
 
@@ -49,6 +48,7 @@ public class GlDhMissingLodFogShader extends GlAbstractShaderRenderer
 
 	private int frameBuffer = -1;
 	private int coverageTexture = -1;
+	private int edgeTexture = -1;
 	private int dhDepthTexture = -1;
 	private boolean shaderPackMode = false;
 	private int sceneDepthTexture = -1;
@@ -59,6 +59,7 @@ public class GlDhMissingLodFogShader extends GlAbstractShaderRenderer
 
 	private int uDhDepthTexture;
 	private int uCoverageTexture;
+	private int uEdgeTexture;
 	private int uMvmProj;
 	private int uInvMvmProj;
 	private int uIsReverseZDepth;
@@ -67,8 +68,7 @@ public class GlDhMissingLodFogShader extends GlAbstractShaderRenderer
 	private int uCameraY;
 	private int uHeightMin;
 	private int uHeightRange;
-	private int uMaxSurfaceY;
-	private int uMaxDistance;
+	private int uTransitionWidth;
 	private int uFogColor;
 	private int uSkyColor;
 	private int uIntensity;
@@ -91,7 +91,8 @@ public class GlDhMissingLodFogShader extends GlAbstractShaderRenderer
 
 		this.uDhDepthTexture = this.shader.tryGetUniformLocation("uDhDepthTexture");
 		this.uCoverageTexture = this.shader.tryGetUniformLocation("uCoverageTexture");
-		this.uMvmProj = this.shader.tryGetUniformLocation("uMvmProj");
+		this.uEdgeTexture = this.shader.tryGetUniformLocation("uEdgeTexture");
+this.uMvmProj = this.shader.tryGetUniformLocation("uMvmProj");
 		this.uInvMvmProj = this.shader.tryGetUniformLocation("uInvMvmProj");
 		this.uIsReverseZDepth = this.shader.tryGetUniformLocation("uIsReverseZDepth");
 		this.uDepthIsZeroToPositiveOne = this.shader.tryGetUniformLocation("uDepthIsZeroToPositiveOne");
@@ -99,9 +100,8 @@ public class GlDhMissingLodFogShader extends GlAbstractShaderRenderer
 		this.uCameraY = this.shader.tryGetUniformLocation("uCameraY");
 		this.uHeightMin = this.shader.tryGetUniformLocation("uHeightMin");
 		this.uHeightRange = this.shader.tryGetUniformLocation("uHeightRange");
-		this.uMaxSurfaceY = this.shader.tryGetUniformLocation("uMaxSurfaceY");
-		this.uMaxDistance = this.shader.tryGetUniformLocation("uMaxDistance");
-		this.uFogColor = this.shader.tryGetUniformLocation("uFogColor");
+		this.uTransitionWidth = this.shader.tryGetUniformLocation("uTransitionWidth");
+this.uFogColor = this.shader.tryGetUniformLocation("uFogColor");
 		this.uSkyColor = this.shader.tryGetUniformLocation("uSkyColor");
 		this.uIntensity = this.shader.tryGetUniformLocation("uIntensity");
 		this.uShaderPackMode = this.shader.tryGetUniformLocation("uShaderPackMode");
@@ -115,13 +115,14 @@ public class GlDhMissingLodFogShader extends GlAbstractShaderRenderer
 	 */
 	public void prepare(
 			MissingLodFogFrame frame, MissingLodCoverageMap coverageMap,
-			int frameBuffer, int coverageTexture, int dhDepthTexture,
+			int frameBuffer, int coverageTexture, int edgeTexture, int dhDepthTexture,
 			boolean shaderPackMode, int sceneDepthTexture, int sceneColorTexture)
 	{
 		this.frame = frame;
 		this.coverageMap = coverageMap;
 		this.frameBuffer = frameBuffer;
 		this.coverageTexture = coverageTexture;
+		this.edgeTexture = edgeTexture;
 		this.dhDepthTexture = dhDepthTexture;
 		this.shaderPackMode = shaderPackMode;
 		this.sceneDepthTexture = sceneDepthTexture;
@@ -147,8 +148,7 @@ public class GlDhMissingLodFogShader extends GlAbstractShaderRenderer
 		this.shader.setUniform(this.uCameraY, (float) frame.cameraY);
 		this.shader.setUniform(this.uHeightMin, (float) map.getLevelMinY());
 		this.shader.setUniform(this.uHeightRange, (float) map.getLevelHeight());
-		this.shader.setUniform(this.uMaxSurfaceY, map.getMaxSurfaceY());
-		this.shader.setUniform(this.uMaxDistance, (float) (Config.Client.Advanced.Graphics.Quality.lodChunkRenderDistanceRadius.get() * LodUtil.CHUNK_WIDTH));
+		this.shader.setUniform(this.uTransitionWidth, (float) Config.Client.Advanced.Graphics.Fog.MissingLodFog.transitionWidth.get());
 
 		setColorUniform(this.uFogColor, frame.fogColor);
 		setColorUniform(this.uSkyColor, frame.skyColor);
@@ -174,6 +174,10 @@ public class GlDhMissingLodFogShader extends GlAbstractShaderRenderer
 		GLMC.glActiveTexture(GL13.GL_TEXTURE1);
 		GLMC.glBindTexture(this.coverageTexture);
 		LWJGL.glUniform1i(this.uCoverageTexture, 1);
+
+		GLMC.glActiveTexture(GL13.GL_TEXTURE4);
+		GLMC.glBindTexture(this.edgeTexture);
+		LWJGL.glUniform1i(this.uEdgeTexture, 4);
 
 		if (this.shaderPackMode)
 		{
