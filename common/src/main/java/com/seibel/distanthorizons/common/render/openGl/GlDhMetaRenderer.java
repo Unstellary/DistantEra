@@ -12,6 +12,7 @@ import com.seibel.distanthorizons.common.render.openGl.glObject.GlDhFramebuffer;
 import com.seibel.distanthorizons.common.render.openGl.glObject.texture.*;
 import com.seibel.distanthorizons.common.render.openGl.postProcessing.copy.GlDhCopyShader;
 import com.seibel.distanthorizons.common.render.openGl.terrain.GlBlockTextureAtlas;
+import com.seibel.distanthorizons.common.render.openGl.terrain.GlShaderPackBlockAtlasBinder;
 import com.seibel.distanthorizons.common.wrappers.minecraft.MinecraftGLWrapper;
 import com.seibel.distanthorizons.common.wrappers.misc.LightMapWrapper;
 import com.seibel.distanthorizons.core.config.Config;
@@ -138,6 +139,8 @@ public class GlDhMetaRenderer implements IDhApiMetaRenderer
 			GlBlockTextureAtlas.INSTANCE.bind();
 			DhApiRenderProxy.getDhBlockRatioAtlasTextureGlId = GlBlockTextureAtlas.INSTANCE.getTextureId();
 		}
+		// DistantEra
+		GlShaderPackBlockAtlasBinder.onFrameStart();
 	}
 	private void setGLState(
 		DhApiRenderParam renderEventParam,
