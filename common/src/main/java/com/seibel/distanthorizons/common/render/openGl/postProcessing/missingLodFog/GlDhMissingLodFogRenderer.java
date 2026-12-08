@@ -25,6 +25,7 @@ import com.seibel.distanthorizons.common.wrappers.minecraft.MinecraftGLWrapper;
 import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector;
 import com.seibel.distanthorizons.core.render.missingLodFog.IDhMissingLodFogRenderer;
 import com.seibel.distanthorizons.core.render.missingLodFog.MissingLodCoverageMap;
+import com.seibel.distanthorizons.core.render.missingLodFog.MissingLodEdgeMap;
 import com.seibel.distanthorizons.core.render.missingLodFog.MissingLodFogFrame;
 import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IMinecraftRenderWrapper;
 import org.lwjgl.opengl.GL11;
@@ -56,6 +57,8 @@ public class GlDhMissingLodFogRenderer implements IDhMissingLodFogRenderer
 	private int fogFramebuffer = -1;
 	private int fogTexture = -1;
 	private int coverageTexture = -1;
+	/** edge distance for each direction, see {@link MissingLodEdgeMap} */
+	private int edgeTexture = -1;
 	/** copy of the shader pack's final image, only used with a shader pack */
 	private int sceneColorTexture = -1;
 
@@ -129,10 +132,28 @@ public class GlDhMissingLodFogRenderer implements IDhMissingLodFogRenderer
 		LWJGL.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL, 0);
 	}
 
-	private void uploadCoverage(MissingLodCoverageMap coverageMap)
+	private void createEdgeTexture()
 	{
-		int size = MissingLodCoverageMap.SIZE;
+		this.edgeTexture = GLMC.glGenTextures();
+		GLMC.glBindTexture(this.edgeTexture);
+		LWJGL.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL30.GL_R32F, MissingLodEdgeMap.SECTOR_COUNT, 1, 0, GL11.GL_RED, GL11.GL_FLOAT, (ByteBuffer) null);
+		// linear filtering blends neighboring directions, the angle wraps around
+		LWJGL.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+		LWJGL.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+		LWJGL.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL11.GL_REPEAT);
+		LWJGL.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+		LWJGL.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_BASE_LEVEL, 0);
+		LWJGL.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL, 0);
+	}
 
+	private void uploadCoverage(MissingLodCoverageMap coverageMap)
+	{ this.uploadTexture(this.coverageTexture, MissingLodCoverageMap.SIZE, MissingLodCoverageMap.SIZE, GL30.GL_RG, GL11.GL_UNSIGNED_SHORT, coverageMap.getTextureData()); }
+
+	private void uploadEdges(MissingLodEdgeMap edgeMap)
+	{ this.uploadTexture(this.edgeTexture, MissingLodEdgeMap.SECTOR_COUNT, 1, GL11.GL_RED, GL11.GL_FLOAT, edgeMap.getTextureData()); }
+
+	private void uploadTexture(int texture, int width, int height, int format, int type, ByteBuffer data)
+	{
 		// Minecraft changes the unpack state when uploading its own textures,
 		// make sure our data is read tightly packed and restore everything afterward
 		int prevUnpackBuffer = LWJGL.glGetInteger(GL21.GL_PIXEL_UNPACK_BUFFER_BINDING);
@@ -151,8 +172,8 @@ public class GlDhMissingLodFogRenderer implements IDhMissingLodFogRenderer
 			LWJGL.glPixelStorei(GL11.GL_UNPACK_SKIP_ROWS, 0);
 			LWJGL.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 4);
 
-			GLMC.glBindTexture(this.coverageTexture);
-			LWJGL.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, size, size, GL30.GL_RG, GL11.GL_UNSIGNED_SHORT, coverageMap.getTextureData());
+			GLMC.glBindTexture(texture);
+			LWJGL.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, width, height, format, type, data);
 		}
 		finally
 		{
@@ -177,16 +198,16 @@ public class GlDhMissingLodFogRenderer implements IDhMissingLodFogRenderer
 	//region
 
 	@Override
-	public void render(MissingLodFogFrame frame, MissingLodCoverageMap coverageMap)
+	public void render(MissingLodFogFrame frame, MissingLodCoverageMap coverageMap, MissingLodEdgeMap edgeMap)
 	{
 		try (GLState state = new GLState())
 		{
 			int width = MC_RENDER.getTargetFramebufferViewportWidth();
 			int height = MC_RENDER.getTargetFramebufferViewportHeight();
-			this.prepareTextures(coverageMap, width, height, false);
+			this.prepareTextures(coverageMap, edgeMap, width, height, false);
 
 			GlDhMissingLodFogShader.INSTANCE.prepare(frame, coverageMap,
-				this.fogFramebuffer, this.coverageTexture, GlDhMetaRenderer.INSTANCE.getActiveDepthTextureId(),
+				this.fogFramebuffer, this.coverageTexture, this.edgeTexture, GlDhMetaRenderer.INSTANCE.getActiveDepthTextureId(),
 				false, -1, -1);
 			GlDhMissingLodFogShader.INSTANCE.render(null);
 
@@ -195,7 +216,7 @@ public class GlDhMissingLodFogRenderer implements IDhMissingLodFogRenderer
 	}
 
 	@Override
-	public void renderOverShaderPack(MissingLodFogFrame frame, MissingLodCoverageMap coverageMap,
+	public void renderOverShaderPack(MissingLodFogFrame frame, MissingLodCoverageMap coverageMap, MissingLodEdgeMap edgeMap,
 			int targetFramebufferId, int sceneDepthTextureId, int width, int height)
 	{
 		int dhDepthTexture = GlDhMetaRenderer.INSTANCE.getActiveDepthTextureId();
@@ -207,7 +228,7 @@ public class GlDhMissingLodFogRenderer implements IDhMissingLodFogRenderer
 
 		try (GLState state = new GLState())
 		{
-			this.prepareTextures(coverageMap, width, height, true);
+			this.prepareTextures(coverageMap, edgeMap, width, height, true);
 
 			// the pass reads the shader pack's image (for its sky color) while drawing onto it,
 			// so it reads a copy
@@ -217,7 +238,7 @@ public class GlDhMissingLodFogRenderer implements IDhMissingLodFogRenderer
 			GLMC.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
 
 			GlDhMissingLodFogShader.INSTANCE.prepare(frame, coverageMap,
-				this.fogFramebuffer, this.coverageTexture, dhDepthTexture,
+				this.fogFramebuffer, this.coverageTexture, this.edgeTexture, dhDepthTexture,
 				true, sceneDepthTextureId, this.sceneColorTexture);
 			GlDhMissingLodFogShader.INSTANCE.render(null);
 
@@ -225,7 +246,7 @@ public class GlDhMissingLodFogRenderer implements IDhMissingLodFogRenderer
 		}
 	}
 
-	private void prepareTextures(MissingLodCoverageMap coverageMap, int width, int height, boolean needsSceneColor)
+	private void prepareTextures(MissingLodCoverageMap coverageMap, MissingLodEdgeMap edgeMap, int width, int height, boolean needsSceneColor)
 	{
 		if (this.width != width || this.height != height)
 		{
@@ -249,6 +270,17 @@ public class GlDhMissingLodFogRenderer implements IDhMissingLodFogRenderer
 		if (coverageMap.consumeTextureDirty() || newTexture)
 		{
 			this.uploadCoverage(coverageMap);
+		}
+
+		boolean newEdgeTexture = false;
+		if (this.edgeTexture == -1)
+		{
+			this.createEdgeTexture();
+			newEdgeTexture = true;
+		}
+		if (edgeMap.consumeTextureDirty() || newEdgeTexture)
+		{
+			this.uploadEdges(edgeMap);
 		}
 	}
 
@@ -280,6 +312,11 @@ public class GlDhMissingLodFogRenderer implements IDhMissingLodFogRenderer
 		{
 			GLMC.glDeleteTextures(this.coverageTexture);
 			this.coverageTexture = -1;
+		}
+		if (this.edgeTexture != -1)
+		{
+			GLMC.glDeleteTextures(this.edgeTexture);
+			this.edgeTexture = -1;
 		}
 		this.deleteSceneColorTexture();
 		this.width = -1;
